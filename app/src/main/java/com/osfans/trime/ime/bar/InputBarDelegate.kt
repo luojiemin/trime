@@ -38,6 +38,7 @@ import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.keyboard.CommonKeyboardActionListener
 import com.osfans.trime.ime.keyboard.KeyBehavior
 import com.osfans.trime.ime.keyboard.KeyboardWindow
+import com.osfans.trime.ime.mode.KeyboardModeManager
 import com.osfans.trime.ime.switches.SwitchOptionWindow
 import com.osfans.trime.ime.window.BoardWindow
 import com.osfans.trime.ime.window.BoardWindowManager
@@ -67,6 +68,7 @@ class InputBarDelegate(override val di: DI) :
     private val scope: ThemeScope by instance()
     private val theme: Theme get() = scope.theme
     private val windowManager: BoardWindowManager by instance()
+    private val keyboardModeManager: KeyboardModeManager by instance()
     private val commonKeyboardActionListener: CommonKeyboardActionListener by instance()
     private val candidate: CompactCandidateDelegate by instance()
     private val rime: RimeSession by instance()
@@ -266,6 +268,11 @@ class InputBarDelegate(override val di: DI) :
             evalAlwaysUiState()
             ClipboardHelper.addOnUpdateListener(onClipboardUpdateListener)
             syncToolbarOptionStates()
+            service.lifecycleScope.launch {
+                keyboardModeManager.currentMode.collect { mode ->
+                    alwaysUi.updateActiveAction(mode.actionToken)
+                }
+            }
         }
     }
 

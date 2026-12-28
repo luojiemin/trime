@@ -122,7 +122,9 @@ class Rime :
             }
             val success =
                 withContext(Dispatchers.IO) {
-                    withTimeout(5.minutes) {
+                    // rime-ice ships multi-megabyte dictionaries (base/ext/tencent); compiling
+                    // them can take well over five minutes on a phone.
+                    withTimeout(DEPLOY_TIMEOUT) {
                         deployFinished.await()
                     }
                 }
@@ -471,6 +473,9 @@ class Rime :
     }
 
     companion object {
+        /** Deployment compiles every dictionary in the schema list, so it needs room. */
+        private val DEPLOY_TIMEOUT = 15.minutes
+
         private val messageFlow_ =
             MutableSharedFlow<RimeMessage<*>>(
                 extraBufferCapacity = 15,

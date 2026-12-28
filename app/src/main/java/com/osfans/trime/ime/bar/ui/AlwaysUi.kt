@@ -126,6 +126,10 @@ class AlwaysUi(
         buttonsUi.updateStyle(option, enabled)
     }
 
+    fun updateActiveAction(action: String) {
+        buttonsUi.updateActiveAction(action)
+    }
+
     fun toggleOptions(): Set<String> = buildSet {
         leftMostButton.option?.let { add(it) }
         buttonsUi.firstButton?.option?.let { add(it) }

@@ -971,8 +971,91 @@ preset_keys:
   Sync: {label: 同步, send: FUNCTION, command: apply, option: "SYNC_USER_DATA"} #用户资料同步
   updateConfig: {label: 更新配置, send: FUNCTION, command: apply, option: "UPDATE_CONFIG"} #更新配置文件
   RepeatCommit: { label: 重复,  command: commit, option: "%1$s" } #重复输入刚上屏的内容
+  Ime_mode_typing: {label: 打字, command: ime_mode, option: typing}
+  Ime_mode_code: {label: 代码, command: ime_mode, option: code}
+  Ime_mode_voice: {label: 语音, command: ime_mode, option: voice}
+  Ime_mode_todo: {label: 待办, command: ime_mode, option: todo}
+  Insert_time: {label: 时间, command: insert_time}
+  Cycle_time_format: {label: 切格式, command: insert_time, option: cycle}
+
+tool_bar:
+  button_spacing: 4
+  buttons:
+    - size: [54, 32]
+      foreground: {font_size: 13, padding: 2}
+      action: Insert_time
+      long_press_action: Cycle_time_format
+    - size: [54, 32]
+      foreground: {font_size: 13, padding: 2}
+      action: Ime_mode_todo
+    - size: [54, 32]
+      foreground: {font_size: 13, padding: 2}
+      action: Ime_mode_voice
+    - size: [54, 32]
+      foreground: {font_size: 13, padding: 2}
+      action: Ime_mode_code
+    - size: [54, 32]
+      foreground: {font_size: 13, padding: 2}
+      action: Ime_mode_typing
 
 preset_keyboards:
+  code:
+    name: 代码单层符号键盘
+    width: 10
+    height: 44
+    ascii_mode: 1
+    reset_ascii_mode: true
+    lock: false
+    key_text_size: 20
+    keys:
+      - {click: {commit: '1', label: '1'}}
+      - {click: {commit: '2', label: '2'}}
+      - {click: {commit: '3', label: '3'}}
+      - {click: {commit: '4', label: '4'}}
+      - {click: {commit: '5', label: '5'}}
+      - {click: {commit: '6', label: '6'}}
+      - {click: {commit: '7', label: '7'}}
+      - {click: {commit: '8', label: '8'}}
+      - {click: {commit: '9', label: '9'}}
+      - {click: {commit: '0', label: '0'}}
+      - {click: {commit: '{', label: '{'}}
+      - {click: {commit: '}', label: '}'}}
+      - {click: {commit: '[', label: '['}}
+      - {click: {commit: ']', label: ']'}}
+      - {click: {commit: '(', label: '('}}
+      - {click: {commit: ')', label: ')'}}
+      - {click: {commit: '<', label: '<'}}
+      - {click: {commit: '>', label: '>'}}
+      - {click: {commit: '|', label: '|'}}
+      - {click: {commit: "\\", label: "\\"}}
+      - {click: {commit: '+', label: '+'}}
+      - {click: {commit: '=', label: '='}}
+      - {click: {commit: '-', label: '-'}}
+      - {click: {commit: '*', label: '*'}}
+      - {click: {commit: '/', label: '/'}}
+      - {click: {commit: '%', label: '%'}}
+      - {click: {commit: '^', label: '^'}}
+      - {click: {commit: '&', label: '&'}}
+      - {click: {commit: '!', label: '!'}}
+      - {click: {commit: '~', label: '~'}}
+      - {width: 8.3, click: {commit: '"', label: '"'}}
+      - {width: 8.3, click: {commit: '#', label: '#'}}
+      - {width: 8.3, click: {commit: '$', label: '$'}}
+      - {width: 8.3, click: {commit: "'", label: "'"}}
+      - {width: 8.3, click: {commit: ',', label: ','}}
+      - {width: 8.3, click: {commit: '.', label: '.'}}
+      - {width: 8.3, click: {commit: ':', label: ':'}}
+      - {width: 8.3, click: {commit: ';', label: ';'}}
+      - {width: 8.3, click: {commit: '?', label: '?'}}
+      - {width: 8.3, click: {commit: '@', label: '@'}}
+      - {width: 8.3, click: {commit: '_', label: '_'}}
+      - {width: 8.3, click: {commit: '`', label: '`'}}
+      - {width: 14, click: {commit: "\t", label: Tab}}
+      - {width: 28, click: {commit: ' ', label: 空格}}
+      - {width: 10, click: Left, label: '←'}
+      - {width: 10, click: Right, label: '→'}
+      - {width: 16, click: BackSpace, label: 退格}
+      - {width: 22, click: Return, label: 回车}
   default:
     name: 預設40鍵
     author: "osfans <waxaca@163.com>"

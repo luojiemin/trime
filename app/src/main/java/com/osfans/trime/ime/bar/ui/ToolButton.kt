@@ -7,6 +7,7 @@ package com.osfans.trime.ime.bar.ui
 
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Typeface
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
@@ -63,6 +64,10 @@ class ToolButton(context: Context, private val scope: ThemeScope) : GestureFrame
     private var optionStyles: List<String> = listOf()
     private var singleStyle = ""
 
+    var actionToken: String = ""
+        private set
+    private var activeHighlight = false
+
     private var actionLabel = ""
     private var config: ToolBar.Button? = null
 
@@ -85,6 +90,7 @@ class ToolButton(context: Context, private val scope: ThemeScope) : GestureFrame
         scope: ThemeScope,
     ) : this(context, scope) {
         this.config = config
+        actionToken = config.action
         val keyAction = scope.theme.resolveAction(config.action)
         isRepeatable = keyAction.isRepeatable
 
@@ -179,6 +185,12 @@ class ToolButton(context: Context, private val scope: ThemeScope) : GestureFrame
         }
     }
 
+    fun setActive(active: Boolean) {
+        if (activeHighlight == active) return
+        activeHighlight = active
+        updateContent()
+    }
+
     private fun backgroundStateDrawable(bg: ToolBar.Button.Background, highlight: Boolean): Drawable {
         val color = if (highlight) {
             scope.color(bg.highlight.ifEmpty { "hilited_candidate_button_color" })
@@ -231,6 +243,13 @@ class ToolButton(context: Context, private val scope: ThemeScope) : GestureFrame
             label.text = if (useLocalImage || style.isEmpty()) actionLabel else style
             image.isVisible = false
             label.isVisible = true
+        }
+
+        label.setTypeface(label.typeface, if (activeHighlight) Typeface.BOLD else Typeface.NORMAL)
+        if (activeHighlight) {
+            label.setTextColor(scope.color("hilited_candidate_text_color"))
+        } else {
+            colorStateList?.let { label.setTextColor(it) }
         }
     }
 

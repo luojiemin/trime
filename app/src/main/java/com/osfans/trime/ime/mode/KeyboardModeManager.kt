@@ -1,0 +1,95 @@
+/*
+ * SPDX-FileCopyrightText: 2015 - 2026 Rime community
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+
+package com.osfans.trime.ime.mode
+
+import androidx.core.content.ContextCompat
+import com.osfans.trime.daemon.RimeSession
+import com.osfans.trime.ime.broadcast.InputBroadcastReceiver
+import com.osfans.trime.ime.core.TrimeInputMethodService
+import com.osfans.trime.ime.keyboard.KeyboardWindow
+import com.osfans.trime.ime.window.BoardWindow
+import com.osfans.trime.ime.window.BoardWindowManager
+import kotlinx.coroutines.flow.StateFlow
+import org.kodein.di.DI
+import org.kodein.di.DIAware
+import org.kodein.di.instance
+
+class KeyboardModeManager(override val di: DI) :
+    DIAware,
+    InputBroadcastReceiver {
+    private val service: TrimeInputMethodService by instance()
+    private val rime: RimeSession by instance()
+    private val windowManager: BoardWindowManager by instance()
+    private val keyboardWindow: KeyboardWindow by instance()
+    private val codeWindow: CodeWindow by instance()
+    private val voiceWindow: VoiceWindow by instance()
+    private val todoWindow: TodoWindow by instance()
+
+    private val stateMachine = KeyboardModeStateMachine()
+
+    val currentMode: StateFlow<KeyboardMode> = stateMachine.currentMode
+
+    private var asciiModeBeforeCode: Boolean? = null
+
+    fun switchTo(mode: KeyboardMode) {
+        val previous = stateMachine.currentMode.value
+        val window = windowFor(mode)
+        if (!stateMachine.switchTo(mode) && windowManager.isAttached(window)) {
+            return
+        }
+        if (previous != mode) {
+            onModeChanged(previous, mode)
+        }
+        ContextCompat.getMainExecutor(service).execute {
+            if (!windowManager.isAttached(window)) {
+                windowManager.attachWindow(window)
+            }
+        }
+    }
+
+    private fun windowFor(mode: KeyboardMode): BoardWindow = when (mode) {
+        KeyboardMode.TYPING -> keyboardWindow
+        KeyboardMode.CODE -> codeWindow
+        KeyboardMode.VOICE -> voiceWindow
+        KeyboardMode.TODO -> todoWindow
+    }
+
+    private fun modeOfWindow(window: BoardWindow): KeyboardMode? = when (window) {
+        is KeyboardWindow -> KeyboardMode.TYPING
+        is CodeWindow -> KeyboardMode.CODE
+        is VoiceWindow -> KeyboardMode.VOICE
+        is TodoWindow -> KeyboardMode.TODO
+        else -> null
+    }
+
+    private fun onModeChanged(previous: KeyboardMode, next: KeyboardMode) {
+        if (next != KeyboardMode.TYPING) {
+            service.postRimeJob { clearComposition() }
+        }
+        if (next == KeyboardMode.CODE && previous != KeyboardMode.CODE) {
+            val savedAscii = rime.run { statusCached }.isAsciiMode
+            asciiModeBeforeCode = savedAscii
+            service.postRimeJob { setRuntimeOption("ascii_mode", true) }
+        } else if (previous == KeyboardMode.CODE && next != KeyboardMode.CODE) {
+            val restoreAscii = asciiModeBeforeCode
+            asciiModeBeforeCode = null
+            service.postRimeJob {
+                clearComposition()
+                if (restoreAscii != null) {
+                    setRuntimeOption("ascii_mode", restoreAscii)
+                }
+            }
+        }
+    }
+
+    override fun onWindowAttached(window: BoardWindow) {
+        val mode = modeOfWindow(window) ?: return
+        val previous = stateMachine.currentMode.value
+        if (stateMachine.switchTo(mode)) {
+            onModeChanged(previous, mode)
+        }
+    }
+}

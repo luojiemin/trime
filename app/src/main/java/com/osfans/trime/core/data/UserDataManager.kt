@@ -41,11 +41,15 @@ object UserDataManager {
 
     private const val DEFAULT_CUSTOM_FILE_NAME = "default.custom.yaml"
 
+    // The schema list is owned by the app: rime-ice (full pinyin) first, then the
+    // natural-code double pinyin, with the built-in Luna schemas kept as a fallback.
     private const val SCHEMA_LIST_CUSTOM_PATCH = """
       patch:
         schema_list:
-          - schema: luna_pinyin
+          - schema: rime_ice
+          - schema: double_pinyin
           - schema: luna_pinyin_simp
+          - schema: luna_pinyin
     """
 
     private val lock = Mutex()
@@ -132,7 +136,12 @@ object UserDataManager {
      */
     fun ensureDefaultCustomConfig() {
         val custom = File(userDataDir, DEFAULT_CUSTOM_FILE_NAME)
-        if (!custom.exists() && custom.createNewFile()) {
+        // Refresh the file when it is missing or was written before the current schema
+        // set existed, so an app upgrade does not leave a stale schema list behind.
+        // A file that already lists the current schemas is left untouched.
+        val current = custom.takeIf { it.exists() }?.readText()
+        if (current == null || !current.contains("rime_ice")) {
+            custom.parentFile?.mkdirs()
             custom.writeText(SCHEMA_LIST_CUSTOM_PATCH.trimIndent())
         }
     }

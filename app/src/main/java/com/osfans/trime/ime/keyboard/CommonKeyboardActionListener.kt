@@ -25,6 +25,8 @@ import com.osfans.trime.data.theme.model.LiquidKeyboard
 import com.osfans.trime.ime.clipboard.ClipboardWindow
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.dialog.EnabledSchemaPickerDialog
+import com.osfans.trime.ime.mode.KeyboardMode
+import com.osfans.trime.ime.mode.KeyboardModeManager
 import com.osfans.trime.ime.switches.SwitchOptionWindow
 import com.osfans.trime.ime.symbol.LiquidWindow
 import com.osfans.trime.ime.window.BoardWindowManager
@@ -55,6 +57,7 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
     private val windowManager: BoardWindowManager by instance()
     private val keyboardWindow: KeyboardWindow by instance()
     private val liquidWindow: LiquidWindow by instance()
+    private val keyboardModeManager: KeyboardModeManager by instance()
 
     private val prefs = AppPrefs.defaultInstance()
 
@@ -188,6 +191,8 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     "clipboard" -> handleClipboard()
                     "commit" -> service.commitText(arg)
                     "date" -> service.commitText(customFormatDateTime(arg))
+                    "insert_time" -> handleInsertTime(arg)
+                    "ime_mode" -> KeyboardMode.fromWireName(arg)?.let { keyboardModeManager.switchTo(it) }
                     "run" -> handleRunCommand(arg)
                     "apply" -> handleApplyCommand(arg)
                     "share_text" -> service.shareText()
@@ -195,6 +200,15 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     "switch_hide_key_symbol" -> switchHideKeySymbol()
                     "switch_hide_key_hint" -> switchHideKeyHint()
                     else -> handleIntentAction(action.command, arg)
+                }
+            }
+
+            private fun handleInsertTime(arg: String) {
+                if (arg == "cycle") {
+                    val next = TimeInserter.cycleFormat()
+                    service.toast("时间格式：${next.label}（${next.pattern}）")
+                } else {
+                    service.commitText(TimeInserter.currentText())
                 }
             }
 

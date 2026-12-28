@@ -34,6 +34,10 @@ import com.osfans.trime.ime.composition.PreeditDelegate
 import com.osfans.trime.ime.keyboard.CommonKeyboardActionListener
 import com.osfans.trime.ime.keyboard.KeyboardPrefs.isLandscapeMode
 import com.osfans.trime.ime.keyboard.KeyboardWindow
+import com.osfans.trime.ime.mode.CodeWindow
+import com.osfans.trime.ime.mode.KeyboardModeManager
+import com.osfans.trime.ime.mode.TodoWindow
+import com.osfans.trime.ime.mode.VoiceWindow
 import com.osfans.trime.ime.popup.PopupDelegate
 import com.osfans.trime.ime.symbol.LiquidWindow
 import com.osfans.trime.ime.window.BoardWindowManager
@@ -118,6 +122,10 @@ class InputView(
         bindSingleton { CompactCandidateDelegate(di) }
         bindSingleton { KeyboardWindow(di) }
         bindSingleton { LiquidWindow(di) }
+        bindSingleton { CodeWindow(di) }
+        bindSingleton { VoiceWindow(di) }
+        bindSingleton { TodoWindow(di) }
+        bindSingleton { KeyboardModeManager(di) }
     }
 
     private val broadcaster: InputBroadcaster by instance()
@@ -128,6 +136,9 @@ class InputView(
     private val inputBar: InputBarDelegate by instance()
     private val keyboardWindow: KeyboardWindow by instance()
     private val liquidWindow: LiquidWindow by instance()
+    private val codeWindow: CodeWindow by instance()
+    private val voiceWindow: VoiceWindow by instance()
+    private val todoWindow: TodoWindow by instance()
 
     private val candidatesMode by AppPrefs.defaultInstance().candidates.mode
 
@@ -182,6 +193,9 @@ class InputView(
 
         windowManager.cacheResidentWindow(keyboardWindow, createView = true)
         windowManager.cacheResidentWindow(liquidWindow)
+        windowManager.cacheResidentWindow(codeWindow)
+        windowManager.cacheResidentWindow(voiceWindow)
+        windowManager.cacheResidentWindow(todoWindow)
         // show KeyboardWindow by default
         windowManager.attachWindow(KeyboardWindow)
 

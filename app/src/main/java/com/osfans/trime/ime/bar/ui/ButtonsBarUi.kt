@@ -84,6 +84,11 @@ class ButtonsBarUi(
         root.children.forEach { (it as ToolButton).updateStyle(option, enabled) }
     }
 
+    fun updateActiveAction(action: String) {
+        firstButton?.setActive(action.isNotEmpty() && firstButton.actionToken == action)
+        root.children.forEach { (it as ToolButton).setActive(action.isNotEmpty() && it.actionToken == action) }
+    }
+
     /** Restyles the toolbar buttons after a scheme switch. */
     fun refreshColors() {
         firstButton?.refreshColors()
