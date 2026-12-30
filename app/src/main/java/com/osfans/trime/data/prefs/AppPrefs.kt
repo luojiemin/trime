@@ -54,6 +54,7 @@ class AppPrefs(
     val kimi = Kimi(shared).register()
     val obsidian = Obsidian(shared).register()
     val voice = Voice(shared).register()
+    val screenAssist = ScreenAssist(shared).register()
 
     @Keep
     private val onSharedPreferenceChangeListener =
@@ -483,15 +484,34 @@ class AppPrefs(
         val wenyanAiProvider = string(WENYAN_AI_PROVIDER, "kimi")
     }
 
+    class ScreenAssist(
+        shared: SharedPreferences,
+    ) : PreferenceDelegateOwner(shared) {
+        companion object {
+            const val ENABLED = "screen_assist_enabled"
+            const val PROVIDER = "screen_ai_provider"
+            const val BLACKLIST_EXTRA = "screen_assist_blacklist_extra"
+        }
+
+        val enabled = bool(ENABLED, false)
+        val provider = string(PROVIDER, "kimi")
+        val blacklistExtra = string(BLACKLIST_EXTRA, "")
+    }
+
     class Voice(
         shared: SharedPreferences,
     ) : PreferenceDelegateOwner(shared) {
         companion object {
             const val LANGUAGE = "voice_language"
             const val DEFAULT_LANGUAGE = "zh_en"
+            const val ENGINE = "voice_engine"
+            const val ENGINE_SYSTEM = "system"
+            const val ENGINE_SHERPA = "sherpa_local"
+            const val DEFAULT_ENGINE = ENGINE_SYSTEM
         }
 
         val language = string(LANGUAGE, DEFAULT_LANGUAGE)
+        val engine = string(ENGINE, DEFAULT_ENGINE)
     }
 
     class Advanced(

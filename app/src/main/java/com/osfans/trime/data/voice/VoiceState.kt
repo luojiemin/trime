@@ -189,6 +189,18 @@ object VoiceSessionLogic {
         micActive = false,
     )
 
+    fun onCustomError(s: VoiceState, fullMessage: String): VoiceState = if (!s.sessionActive) {
+        s
+    } else {
+        s.copy(
+            stage = VoiceStage.ERROR,
+            statusText = fullMessage,
+            error = true,
+            sessionActive = false,
+            micActive = false,
+        )
+    }
+
     fun onError(s: VoiceState, code: Int): VoiceState = if (!s.sessionActive) {
         // Late callbacks (e.g. ERROR_CLIENT emitted by SpeechRecognizer.cancel()) must not override cancel/stop.
         s

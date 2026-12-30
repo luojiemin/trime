@@ -5,22 +5,66 @@
 
 package com.osfans.trime.ui.main.settings
 
+import android.content.Intent
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.lifecycleScope
 import androidx.preference.ListPreference
 import androidx.preference.Preference
 import com.osfans.trime.R
+import com.osfans.trime.data.prefs.AppPrefs
+import com.osfans.trime.data.voice.AsrModelStatus
+import com.osfans.trime.data.voice.LocalAsrModelStore
+import com.osfans.trime.data.voice.SherpaFileBenchmark
+import com.osfans.trime.data.voice.SherpaModelSpec
 import com.osfans.trime.data.voice.VoiceLanguageMode
 import com.osfans.trime.data.voice.VoiceRecognitionSpec
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class VoiceSettingsFragment : PaddingPreferenceFragment() {
+    private lateinit var enginePreference: ListPreference
     private lateinit var languagePreference: ListPreference
     private lateinit var requestSummaryPreference: Preference
+    private lateinit var modelStatusPreference: Preference
+    private lateinit var downloadModelPreference: Preference
+    private lateinit var importModelPreference: Preference
+    private lateinit var verifyModelPreference: Preference
+    private lateinit var benchPreference: Preference
+
+    private var busyModelTask = false
+
+    private val importTreeLauncher = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        runCatching {
+            requireContext().contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runModelTask("正在从所选目录导入模型…") { progress ->
+            LocalAsrModelStore.importFromTree(requireContext(), uri, progress)
+        }
+    }
 
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         val ctx = preferenceManager.context
         preferenceScreen = preferenceManager.createPreferenceScreen(ctx).apply {
             isIconSpaceReserved = false
+
+            enginePreference = ListPreference(ctx).apply {
+                key = AppPrefs.Voice.ENGINE
+                isIconSpaceReserved = false
+                title = "语音识别引擎"
+                entries = arrayOf("系统识别服务（SpeechRecognizer）", "本地离线识别（sherpa-onnx）")
+                entryValues = arrayOf(AppPrefs.Voice.ENGINE_SYSTEM, AppPrefs.Voice.ENGINE_SHERPA)
+                setDefaultValue(AppPrefs.Voice.DEFAULT_ENGINE)
+                summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+                setOnPreferenceChangeListener { _, _ ->
+                    view?.post { refreshStatusSummaries() }
+                    true
+                }
+            }
+            addPreference(enginePreference)
 
             languagePreference = ListPreference(ctx).apply {
                 key = "voice_language"
@@ -48,8 +92,80 @@ class VoiceSettingsFragment : PaddingPreferenceFragment() {
                 setTitle(R.string.voice_request_summary)
             }
             addPreference(requestSummaryPreference)
+
+            modelStatusPreference = Preference(ctx).apply {
+                key = "sherpa_model_status"
+                isIconSpaceReserved = false
+                isSelectable = false
+                title = "本地模型状态（流式中英 Zipformer int8）"
+            }
+            addPreference(modelStatusPreference)
+
+            downloadModelPreference = Preference(ctx).apply {
+                key = "sherpa_model_download"
+                isIconSpaceReserved = false
+                title = "下载本地模型到应用私有目录"
+                setOnPreferenceClickListener {
+                    if (!busyModelTask) {
+                        runModelTask("正在下载官方模型…") { progress ->
+                            LocalAsrModelStore.downloadOfficial(requireContext(), progress)
+                        }
+                    }
+                    true
+                }
+            }
+            addPreference(downloadModelPreference)
+
+            importModelPreference = Preference(ctx).apply {
+                key = "sherpa_model_import"
+                isIconSpaceReserved = false
+                title = "从本地文件夹导入模型（SAF 目录选择）"
+                setOnPreferenceClickListener {
+                    if (!busyModelTask) importTreeLauncher.launch(null)
+                    true
+                }
+            }
+            addPreference(importModelPreference)
+
+            verifyModelPreference = Preference(ctx).apply {
+                key = "sherpa_model_verify"
+                isIconSpaceReserved = false
+                title = "重新校验本地模型 SHA-256"
+                setOnPreferenceClickListener {
+                    if (!busyModelTask) {
+                        runModelTask("正在重新计算 SHA-256…") { _ ->
+                            withContext(Dispatchers.IO) {
+                                LocalAsrModelStore.clearVerifiedCache(requireContext())
+                                val st = LocalAsrModelStore.inspect(requireContext(), verifyHash = true)
+                                if (st !is AsrModelStatus.Ready) throw IllegalStateException(LocalAsrModelStore.statusSummary(st))
+                            }
+                        }
+                    }
+                    true
+                }
+            }
+            addPreference(verifyModelPreference)
+
+            benchPreference = Preference(ctx).apply {
+                key = "sherpa_bench_run"
+                isIconSpaceReserved = false
+                title = "运行本地模型音频文件基准测试"
+                setOnPreferenceClickListener {
+                    if (!busyModelTask) {
+                        runModelTask("正在运行音频基准测试…", isBench = true) { progress ->
+                            withContext(Dispatchers.Main) {
+                                val msg = SherpaFileBenchmark.run(requireContext(), progress)
+                                benchPreference.summary = "$msg\n目录：${SherpaFileBenchmark.benchDir(requireContext()).absolutePath}"
+                            }
+                        }
+                    }
+                    true
+                }
+            }
+            addPreference(benchPreference)
         }
         updateRequestSummary(VoiceLanguageMode.fromWire(preferenceManager.sharedPreferences?.getString("voice_language", VoiceLanguageMode.DEFAULT_WIRE)))
+        refreshStatusSummaries()
     }
 
     override fun onResume() {
@@ -57,6 +173,7 @@ class VoiceSettingsFragment : PaddingPreferenceFragment() {
         if (::languagePreference.isInitialized) {
             updateRequestSummary(VoiceLanguageMode.fromWire(preferenceManager.sharedPreferences?.getString("voice_language", VoiceLanguageMode.DEFAULT_WIRE)))
         }
+        if (::modelStatusPreference.isInitialized && !busyModelTask) refreshStatusSummaries()
     }
 
     private fun updateRequestSummary(mode: VoiceLanguageMode) {
@@ -66,5 +183,57 @@ class VoiceSettingsFragment : PaddingPreferenceFragment() {
             spec.primaryLanguage,
             spec.preferredLanguages.joinToString(" → "),
         )
+    }
+
+    private fun refreshStatusSummaries() {
+        val ctx = context ?: return
+        val status = LocalAsrModelStore.inspect(ctx, verifyHash = false)
+        modelStatusPreference.summary = buildString {
+            append(LocalAsrModelStore.statusSummary(status))
+            append("\n模型：").append(SherpaModelSpec.MODEL_LABEL)
+            append("\n许可：").append(SherpaModelSpec.LICENSE_NOTE)
+            append("\n目录：").append(LocalAsrModelStore.modelDir(ctx).absolutePath)
+        }
+        downloadModelPreference.summary = "来源（官方 HF 模型仓库，逐文件 SHA-256 校验后才入库）：${SherpaModelSpec.FILES.first().downloadUrl}"
+        if (!busyModelTask) benchPreference.summary = "读取应用私有目录 files/asr_bench/cases.txt 与 WAV，输出 asr_bench_report.json（含 CER/WER/RTF/PSS）"
+    }
+
+    private fun runModelTask(initialLabel: String, isBench: Boolean = false, block: suspend (suspend (Float, String) -> Unit) -> Unit) {
+        busyModelTask = true
+        downloadModelPreference.isEnabled = false
+        importModelPreference.isEnabled = false
+        verifyModelPreference.isEnabled = false
+        benchPreference.isEnabled = false
+        modelStatusPreference.summary = initialLabel
+        val progressCb: suspend (Float, String) -> Unit = { p, msg ->
+            withContext(Dispatchers.Main) {
+                if (isAdded) {
+                    if (isBench) benchPreference.summary = "$msg (${(p * 100).toInt()}%)" else modelStatusPreference.summary = msg
+                }
+            }
+        }
+        viewLifecycleOwner.lifecycleScope.launch {
+            try {
+                block(progressCb)
+                if (isAdded) {
+                    refreshStatusSummaries()
+                    if (!isBench) modelStatusPreference.summary = "完成：${LocalAsrModelStore.statusSummary(LocalAsrModelStore.inspect(requireContext(), verifyHash = false))}"
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                if (isAdded) {
+                    modelStatusPreference.summary = "操作失败（未破坏已就绪文件）：${e.message ?: e.javaClass.simpleName}"
+                }
+            } finally {
+                busyModelTask = false
+                if (isAdded) {
+                    downloadModelPreference.isEnabled = true
+                    importModelPreference.isEnabled = true
+                    verifyModelPreference.isEnabled = true
+                    benchPreference.isEnabled = true
+                }
+            }
+        }
     }
 }

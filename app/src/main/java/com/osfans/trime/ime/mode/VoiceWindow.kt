@@ -26,12 +26,15 @@ import android.widget.TextView
 import androidx.core.content.ContextCompat
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.ThemeScope
+import com.osfans.trime.data.voice.LocalAsrModelStore
+import com.osfans.trime.data.voice.SherpaModelSpec
 import com.osfans.trime.data.voice.VoiceLanguageMode
 import com.osfans.trime.data.voice.VoiceRecognitionSpec
 import com.osfans.trime.data.voice.VoiceSessionLogic
 import com.osfans.trime.data.voice.VoiceState
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.keyboard.KeyboardWindow
+import com.osfans.trime.ime.voice.SherpaOnnxVoiceEngine
 import com.osfans.trime.ime.window.BoardWindow
 import com.osfans.trime.ime.window.BoardWindowManager
 import com.osfans.trime.ime.window.ResidentWindow
@@ -60,6 +63,9 @@ class VoiceWindow(di: DI) :
 
     private enum class PendingAfterPermission { RESUME_USER_START, SHOW_ERROR }
 
+    private var titleView: TextView? = null
+    private var localEngine: SherpaOnnxVoiceEngine? = null
+    private var localModelStatusText: String = ""
     private var statusView: TextView? = null
     private var metaView: TextView? = null
     private var previewView: TextView? = null
@@ -98,7 +104,9 @@ class VoiceWindow(di: DI) :
             setPadding(context.dp(14), context.dp(6), context.dp(14), context.dp(8))
         }
 
-        root.addView(label("语音模式（系统识别服务）", 19f, textColor, bold = true))
+        val headerView = label("语音模式（系统识别服务）", 19f, textColor, bold = true)
+        titleView = headerView
+        root.addView(headerView)
 
         val status = label(uiState.statusText, 13f, textColor)
         statusView = status
@@ -161,11 +169,17 @@ class VoiceWindow(di: DI) :
             it.text = uiState.statusText
             it.setTextColor(if (uiState.error) Color.rgb(0xB5, 0x2B, 0x1F) else scope.colors.keyTextColor)
         }
+        titleView?.text = if (isLocalEngine()) "语音模式（本地 sherpa-onnx 离线）" else "语音模式（系统识别服务）"
         metaView?.let {
             val spec = currentSpec()
             val langs = spec.preferredLanguages.joinToString(" → ")
-            val svc = (cachedServiceLabel ?: uiState.serviceLabel).ifBlank { "未发现可用的系统识别服务" }
-            it.text = "请求语言：${languageLabel(spec.mode)}（$langs） · 服务：$svc"
+            if (isLocalEngine()) {
+                val st = localModelStatusText.ifBlank { LocalAsrModelStore.statusSummary(LocalAsrModelStore.inspect(service)) }
+                it.text = "语言偏好：${languageLabel(spec.mode)}（本地模型中英双语） · 引擎：本地离线（空格长按进入即开始）\n模型：$st"
+            } else {
+                val svc = (cachedServiceLabel ?: uiState.serviceLabel).ifBlank { "未发现可用的系统识别服务" }
+                it.text = "请求语言：${languageLabel(spec.mode)}（$langs） · 服务：$svc"
+            }
         }
         previewView?.text = if (uiState.previewText.isBlank()) "" else "识别内容：${uiState.previewText}"
         startBtn?.isEnabled = !uiState.sessionActive
@@ -213,7 +227,49 @@ class VoiceWindow(di: DI) :
         requestOrStartRecognition()
     }
 
+    private fun isLocalEngine(): Boolean = AppPrefs.defaultInstance().voice.engine.getValue() == AppPrefs.Voice.ENGINE_SHERPA
+
+    private fun ensureLocalEngine(): SherpaOnnxVoiceEngine {
+        localEngine?.let { return it }
+        val e = SherpaOnnxVoiceEngine(
+            service,
+            object : SherpaOnnxVoiceEngine.Listener {
+                override fun onMicReady() {
+                    applyUi(VoiceSessionLogic.onReadyForSpeech(uiState))
+                }
+
+                override fun onPartial(text: String) {
+                    applyUi(VoiceSessionLogic.onPartial(uiState, text))
+                }
+
+                override fun onFinal(text: String) {
+                    val t = VoiceSessionLogic.onResults(uiState, text)
+                    applyUi(t.state, t.commitEffect)
+                }
+
+                override fun onError(reason: String) {
+                    applyUi(VoiceSessionLogic.onCustomError(uiState, "本地语音识别未成功：$reason"))
+                    localModelStatusText = "上次错误：${reason.take(40)}"
+                    renderState()
+                }
+
+                override fun onModelStateChanged(note: String) {
+                    localModelStatusText = note
+                    renderState()
+                }
+            },
+        )
+        localEngine = e
+        return e
+    }
+
     private fun refreshServiceMeta() {
+        if (isLocalEngine()) {
+            uiState = uiState.copy(serviceLabel = "本地 sherpa-onnx（CPU 离线）", languageLabel = languageLabel(currentSpec().mode))
+            localModelStatusText = LocalAsrModelStore.statusSummary(LocalAsrModelStore.inspect(service))
+            renderState()
+            return
+        }
         if (cachedServiceLabel == null) cachedServiceLabel = detectServiceLabel()
         uiState = uiState.copy(serviceLabel = cachedServiceLabel.orEmpty(), languageLabel = languageLabel(currentSpec().mode))
         if (!SpeechRecognizer.isRecognitionAvailable(service) && !uiState.sessionActive) {
@@ -249,6 +305,20 @@ class VoiceWindow(di: DI) :
             }
             return
         }
+        if (isLocalEngine()) {
+            val spec = currentSpec()
+            localModelStatusText = "正在准备本地模型…"
+            applyUi(
+                VoiceSessionLogic.onStartRequested(uiState).copy(
+                    statusText = "本地模型启动中（首次加载约数秒）…",
+                    languageLabel = languageLabel(spec.mode),
+                    preferredLanguages = spec.preferredLanguages,
+                    serviceLabel = "本地 sherpa-onnx",
+                ),
+            )
+            ensureLocalEngine().start()
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(service)) {
             applyUi(VoiceSessionLogic.onServiceUnavailable(uiState, "设备未提供可用的系统 SpeechRecognizer 识别服务（android.speech.RecognitionService）"))
             return
@@ -276,6 +346,11 @@ class VoiceWindow(di: DI) :
 
     private fun onStopClicked() {
         if (uiState.micActive) {
+            if (isLocalEngine()) {
+                localEngine?.stop()
+                applyUi(VoiceSessionLogic.onStopRequested(uiState))
+                return
+            }
             try {
                 recognizer?.stopListening()
             } catch (e: Exception) {
@@ -289,6 +364,7 @@ class VoiceWindow(di: DI) :
     private fun onCancelClicked() {
         permissionFlowGeneration++
         pendingAfterPermission = null
+        localEngine?.cancel()
         try {
             recognizer?.cancel()
         } catch (_: Exception) {
@@ -299,6 +375,7 @@ class VoiceWindow(di: DI) :
     private fun leaveVoiceMode() {
         permissionFlowGeneration++
         pendingAfterPermission = null
+        localEngine?.cancel()
         try {
             recognizer?.cancel()
         } catch (_: Exception) {
@@ -419,6 +496,7 @@ class VoiceWindow(di: DI) :
     /** Called when the IME view is hidden / input session ends: stop recording, never keep mic in background. */
     fun onInputSessionEnded() {
         if (uiState.sessionActive || uiState.micActive) {
+            localEngine?.cancel()
             try {
                 recognizer?.cancel()
             } catch (_: Exception) {
@@ -428,6 +506,8 @@ class VoiceWindow(di: DI) :
     }
 
     override fun onDetached() {
+        localEngine?.release()
+        localEngine = null
         destroyRecognizer()
         uiState = VoiceSessionLogic.onCancelRequested(uiState, silent = true)
     }

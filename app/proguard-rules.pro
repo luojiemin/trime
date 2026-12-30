@@ -29,3 +29,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# sherpa-onnx JNI bindings
+-keep class com.k2fsa.sherpa.onnx.** { *; }
