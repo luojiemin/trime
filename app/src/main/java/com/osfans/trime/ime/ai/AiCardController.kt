@@ -201,7 +201,8 @@ class AiCardController(
         statusView.setTextColor(subColor)
         outputView.setTextColor(textColor)
         closeButton.setTextColor(textColor)
-        listOf(cancelButton, replaceButton, appendButton, copyButton).forEach { btn ->
+        listOf(cancelButton, replaceButton, appendButton, copyButton, closeButton).forEach { btn ->
+            btn.filterTouchesWhenObscured = true
             btn.background = GradientDrawable().apply {
                 setColor(scope.colors.hilitedCandidateBackColor)
                 cornerRadius = service.dp(8).toFloat()

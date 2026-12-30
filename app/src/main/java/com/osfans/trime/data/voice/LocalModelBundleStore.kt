@@ -50,12 +50,8 @@ object LocalModelBundleStore {
                 val validExisting = target.isFile && target.length() == spec.sizeBytes &&
                     AsrModelCatalog.sha256Hex(target).equals(spec.sha256, ignoreCase = true)
                 if (!validExisting) {
-                    val url = URL(spec.downloadUrl)
-                    val conn = url.openConnection() as HttpURLConnection
+                    val conn = ModelDownloadHttp.openHttpsWithSafeRedirects(spec.downloadUrl, 20_000, 60_000)
                     try {
-                        conn.connectTimeout = 20_000
-                        conn.readTimeout = 60_000
-                        conn.instanceFollowRedirects = true
                         val code = conn.responseCode
                         if (code !in 200..299) throw IllegalStateException("下载 ${spec.fileName} HTTP $code")
                         var got = 0L

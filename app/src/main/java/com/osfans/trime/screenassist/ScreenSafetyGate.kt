@@ -37,6 +37,26 @@ object ScreenSafetyGate {
         "com.agilebits",
         "com.dashlane",
         "com.enpass",
+        "com.tencent.mm",
+        "com.tencent.wework",
+        "com.unionpay",
+        "com.android.settings",
+        "com.android.packageinstaller",
+        "com.google.android.packageinstaller",
+        "com.vivo.packageinstaller",
+        "com.miui.packageinstaller",
+        "com.android.mms",
+        "com.android.messaging",
+        "com.google.android.apps.messaging",
+        "com.samsung.android.messaging",
+        "com.google.android.apps.authenticator2",
+        "com.azure.authenticator",
+        "com.duosecurity.duomobile",
+        "org.fedorahosted.freeotp",
+        "com.kunzisoft.keepass",
+        "keepass2android.keepass2android",
+        "com.android.phone",
+        "com.android.incallui",
     )
 
     fun isPasswordInputType(inputType: Int): Boolean {
@@ -66,6 +86,8 @@ object ScreenSafetyGate {
         val hasSecureFlag: Boolean = false,
         val screenshotErrorCode: Int? = null,
         val extraBlacklist: String = "",
+        val keyguardLocked: Boolean = false,
+        val browserIncognito: Boolean = false,
     )
 
     data class Decision(val allowed: Boolean, val code: String, val message: String)
@@ -80,6 +102,8 @@ object ScreenSafetyGate {
     ): Decision {
         if (!ctx.enabled) return Decision(false, "disabled", "屏幕助手总开关未开启，请在设置中手动打开")
         if (!ctx.accessibilityGranted) return Decision(false, "accessibility_unavailable", "无障碍服务未连接或权限已被撤销，请在系统无障碍设置中重新开启")
+        if (ctx.keyguardLocked) return Decision(false, "keyguard_locked", "设备处于锁屏或未解锁状态，已拦截屏幕读取与外发")
+        if (ctx.browserIncognito) return Decision(false, "incognito_mode", "当前处于浏览器无痕浏览态，已拦截屏幕读取与外发")
         val fullBlacklist = baseBlacklist + ctx.extraBlacklist.split(',', '\n', '；', ';').filter { it.isNotBlank() }
         if (isBlacklistedPackage(ctx.packageName, fullBlacklist)) {
             return Decision(false, "sensitive_package", "当前应用包名「${ctx.packageName}」在敏感黑名单中，禁止读取或上传屏幕")

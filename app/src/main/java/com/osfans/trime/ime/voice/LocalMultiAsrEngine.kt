@@ -124,12 +124,47 @@ class LocalMultiAsrEngine(
     private val sessionLock = Any()
     private var audioRecord: AudioRecord? = null
 
+    private val modelLock = Any()
+    private val fullReleased = AtomicBoolean(false)
     private var onlineRecognizer: OnlineRecognizer? = null
     private var offlineRecognizer: OfflineRecognizer? = null
+
+    private val idleUnloadRunnable = Runnable {
+        unloadModelsIfIdle()
+    }
 
     companion object {
         const val MAX_CAPTURE_SECONDS = 30
         const val MAX_CAPTURE_SAMPLES = 16000 * MAX_CAPTURE_SECONDS
+        const val IDLE_MODEL_UNLOAD_MS = AsrIdlePolicy.IDLE_RELEASE_TIMEOUT_MS
+    }
+
+    private fun scheduleIdleModelUnload() {
+        mainHandler.removeCallbacks(idleUnloadRunnable)
+        mainHandler.postDelayed(idleUnloadRunnable, IDLE_MODEL_UNLOAD_MS)
+    }
+
+    private fun unloadModelsSync() {
+        synchronized(modelLock) {
+            runCatching { onlineRecognizer?.release() }
+            onlineRecognizer = null
+            runCatching { offlineRecognizer?.release() }
+            offlineRecognizer = null
+        }
+    }
+
+    private fun unloadModelsIfIdle() {
+        if (currentSession != null) return
+        runCatching {
+            executor.execute {
+                if (currentSession == null) unloadModelsSync()
+            }
+        }
+    }
+
+    fun releaseModelsForMemoryPressure() {
+        mainHandler.removeCallbacks(idleUnloadRunnable)
+        unloadModelsIfIdle()
     }
 
     private fun postIfCurrent(gen: Int, block: () -> Unit) {
@@ -138,8 +173,9 @@ class LocalMultiAsrEngine(
         }
     }
 
-    private fun ensureOnlineRecognizer(gen: Int): OnlineRecognizer? {
-        onlineRecognizer?.let { return it }
+    private fun ensureOnlineRecognizer(gen: Int): OnlineRecognizer? = synchronized(modelLock) {
+        onlineRecognizer?.let { return@synchronized it }
+        if (fullReleased.get()) return@synchronized null
         val t0 = System.currentTimeMillis()
         postIfCurrent(gen) { listener.onModelStateChanged("正在加载${kind.label}…") }
         val dir = LocalModelBundleStore.modelDir(appContext, kind)
@@ -148,11 +184,12 @@ class LocalMultiAsrEngine(
         onlineRecognizer = r
         val loadMs = System.currentTimeMillis() - t0
         postIfCurrent(gen) { listener.onModelStateChanged("${kind.label} 已加载（${loadMs}ms）") }
-        return r
+        r
     }
 
-    private fun ensureOfflineRecognizer(gen: Int): OfflineRecognizer? {
-        offlineRecognizer?.let { return it }
+    private fun ensureOfflineRecognizer(gen: Int): OfflineRecognizer? = synchronized(modelLock) {
+        offlineRecognizer?.let { return@synchronized it }
+        if (fullReleased.get()) return@synchronized null
         val t0 = System.currentTimeMillis()
         postIfCurrent(gen) { listener.onModelStateChanged("正在加载 SenseVoiceSmall int8（首次约数秒）…") }
         val dir = LocalModelBundleStore.modelDir(appContext, kind)
@@ -161,11 +198,12 @@ class LocalMultiAsrEngine(
         offlineRecognizer = r
         val loadMs = System.currentTimeMillis() - t0
         postIfCurrent(gen) { listener.onModelStateChanged("SenseVoiceSmall 已加载（${loadMs}ms）") }
-        return r
+        r
     }
 
     @SuppressLint("MissingPermission")
     fun start() {
+        mainHandler.removeCallbacks(idleUnloadRunnable)
         stopInternal()
         val gen = ++generation
         val session = CaptureSession(gen)
@@ -269,43 +307,57 @@ class LocalMultiAsrEngine(
                     created.startRecording()
                     postIfCurrent(gen) { listener.onMicReady() }
                     val parts = mutableListOf<FloatArray>()
-                    var total = 0
                     val chunk = ShortArray(1600)
-                    while (!session.stopRequested.get() && !session.cancelRequested.get() && gen == generation) {
-                        val n = created.read(chunk, 0, chunk.size)
-                        if (n > 0) {
-                            val remain = MAX_CAPTURE_SAMPLES - total
-                            if (remain <= 0) break
-                            val take = minOf(n, remain)
-                            val f = FloatArray(take)
-                            for (i in 0 until take) f[i] = chunk[i] / 32768.0f
-                            parts.add(f)
-                            total += take
-                            if (total >= MAX_CAPTURE_SAMPLES) break
-                        } else if (n < 0) {
-                            if (session.stopRequested.get() || session.cancelRequested.get()) break
-                            throw IllegalStateException("麦克风读取错误 code=$n")
+                    try {
+                        var total = 0
+                        while (!session.stopRequested.get() && !session.cancelRequested.get() && gen == generation) {
+                            val n = created.read(chunk, 0, chunk.size)
+                            if (n > 0) {
+                                val remain = MAX_CAPTURE_SAMPLES - total
+                                if (remain <= 0) break
+                                val take = minOf(n, remain)
+                                val f = FloatArray(take)
+                                for (i in 0 until take) f[i] = chunk[i] / 32768.0f
+                                parts.add(f)
+                                total += take
+                                if (total >= MAX_CAPTURE_SAMPLES) break
+                            } else if (n < 0) {
+                                if (session.stopRequested.get() || session.cancelRequested.get()) break
+                                throw IllegalStateException("麦克风读取错误 code=$n")
+                            }
                         }
-                    }
-                    if (!session.cancelRequested.get() && gen == generation) {
-                        val pcm = FloatArray(total)
-                        var off = 0
-                        for (p in parts) {
-                            p.copyInto(pcm, off)
-                            off += p.size
+                        if (!session.cancelRequested.get() && gen == generation) {
+                            val pcm = FloatArray(total)
+                            try {
+                                var off = 0
+                                for (p in parts) {
+                                    p.copyInto(pcm, off)
+                                    off += p.size
+                                }
+                                postIfCurrent(gen) { listener.onModelStateChanged("SenseVoiceSmall 正在本地识别（松手解码）…") }
+                                val s = offline.createStream()
+                                try {
+                                    val t0 = System.currentTimeMillis()
+                                    s.acceptWaveform(pcm, 16000)
+                                    offline.decode(s)
+                                    val text = offline.getResult(s).text.trim()
+                                    val dt = System.currentTimeMillis() - t0
+                                    postIfCurrent(gen) { listener.onModelStateChanged("SenseVoiceSmall 解码完成（${dt}ms）") }
+                                    postIfCurrent(gen) {
+                                        listener.onFinal(text)
+                                    }
+                                } finally {
+                                    runCatching { s.release() }
+                                    pcm.fill(0.0f)
+                                }
+                            } finally {
+                                pcm.fill(0.0f)
+                            }
                         }
-                        postIfCurrent(gen) { listener.onModelStateChanged("SenseVoiceSmall 正在本地识别（松手解码）…") }
-                        val s = offline.createStream()
-                        val t0 = System.currentTimeMillis()
-                        s.acceptWaveform(pcm, 16000)
-                        offline.decode(s)
-                        val text = offline.getResult(s).text.trim()
-                        val dt = System.currentTimeMillis() - t0
-                        runCatching { s.release() }
-                        postIfCurrent(gen) { listener.onModelStateChanged("SenseVoiceSmall 解码完成（${dt}ms）") }
-                        postIfCurrent(gen) {
-                            listener.onFinal(text)
-                        }
+                    } finally {
+                        for (p in parts) p.fill(0.0f)
+                        parts.clear()
+                        chunk.fill(0)
                     }
                 }
             } catch (oom: OutOfMemoryError) {
@@ -327,6 +379,7 @@ class LocalMultiAsrEngine(
                 if (currentSession === session) {
                     currentSession = null
                 }
+                if (!fullReleased.get()) scheduleIdleModelUnload()
             }
         }
     }
@@ -354,13 +407,14 @@ class LocalMultiAsrEngine(
     }
 
     fun release() {
+        if (!fullReleased.compareAndSet(false, true)) return
+        mainHandler.removeCallbacks(idleUnloadRunnable)
         stopInternal()
         generation++
-        executor.execute {
-            runCatching { onlineRecognizer?.release() }
-            onlineRecognizer = null
-            runCatching { offlineRecognizer?.release() }
-            offlineRecognizer = null
+        runCatching {
+            executor.execute {
+                unloadModelsSync()
+            }
         }
         executor.shutdown()
     }

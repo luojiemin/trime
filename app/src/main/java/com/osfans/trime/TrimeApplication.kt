@@ -42,7 +42,9 @@ import kotlin.system.exitProcess
  * so you can init a "global" class here, whose methods serve other
  * classes everywhere.
  */
-class TrimeApplication : Application() {
+class TrimeApplication :
+    Application(),
+    androidx.work.Configuration.Provider {
     val coroutineScope = MainScope() + CoroutineName("TrimeApplication")
 
     private val rimeIntentReceiver = RimeIntentReceiver()
@@ -203,8 +205,19 @@ class TrimeApplication : Application() {
         }
     }
 
+    override val workManagerConfiguration: androidx.work.Configuration
+        get() = androidx.work.Configuration.Builder().build()
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (!isDirectBootMode) {
+            runCatching { com.osfans.trime.jarvis.security.TempCacheCleaner.cleanJarvisTempDirs(cacheDir) }
+        }
+    }
+
     private fun startWorkManager() {
         if (isDirectBootMode) return
+        runCatching { com.osfans.trime.jarvis.security.TempCacheCleaner.cleanJarvisTempDirs(cacheDir) }
         coroutineScope.launch {
             BackgroundSyncWork.start(directBootAwareContext)
         }

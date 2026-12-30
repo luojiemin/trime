@@ -96,12 +96,8 @@ object LocalAsrModelStore {
                 val finalTarget = File(dir, spec.fileName)
                 val already = finalTarget.isFile && finalTarget.length() == spec.sizeBytes && sha256OfFile(finalTarget).equals(spec.sha256, true)
                 if (!already) {
-                    val url = URL(spec.downloadUrl)
-                    val conn = url.openConnection() as HttpURLConnection
+                    val conn = ModelDownloadHttp.openHttpsWithSafeRedirects(spec.downloadUrl, 20_000, 60_000)
                     try {
-                        conn.connectTimeout = 20_000
-                        conn.readTimeout = 60_000
-                        conn.instanceFollowRedirects = true
                         val code = conn.responseCode
                         if (code !in 200..299) throw IllegalStateException("下载 ${spec.fileName} HTTP $code")
                         val len = conn.contentLengthLong.takeIf { it > 0 } ?: spec.sizeBytes

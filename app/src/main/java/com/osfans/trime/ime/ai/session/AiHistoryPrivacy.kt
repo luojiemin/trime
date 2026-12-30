@@ -14,7 +14,7 @@ object AiHistoryPrivacy {
         textGateAllowed: Boolean,
     ): Boolean {
         if (!networkPlanAllowed || !textGateAllowed) return false
-        if (!gateCtx.enabled || !gateCtx.accessibilityGranted) return false
+        if (!gateCtx.enabled || !gateCtx.accessibilityGranted || gateCtx.keyguardLocked || gateCtx.browserIncognito) return false
         if (gateCtx.focusedNodeIsPassword || ScreenSafetyGate.isPasswordInputType(gateCtx.inputType)) return false
         if (gateCtx.imeNoPersonalizedLearning || gateCtx.hasSecureFlag) return false
         if (gateCtx.screenshotErrorCode == ScreenSafetyGate.SCREENSHOT_ERR_SECURE_WINDOW) return false

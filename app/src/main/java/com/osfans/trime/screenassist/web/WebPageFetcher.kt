@@ -8,11 +8,9 @@ package com.osfans.trime.screenassist.web
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.net.URI
-import java.net.URL
 import java.nio.charset.Charset
 import java.util.Locale
 
@@ -33,46 +31,8 @@ interface WebHttpTransport {
     ): WebHttpResponse
 }
 
-class UrlConnectionWebTransport : WebHttpTransport {
-    override fun get(
-        url: String,
-        headers: Map<String, String>,
-        connectTimeoutMs: Int,
-        readTimeoutMs: Int,
-    ): WebHttpResponse {
-        val conn = URL(url).openConnection() as HttpURLConnection
-        conn.instanceFollowRedirects = false
-        conn.connectTimeout = connectTimeoutMs
-        conn.readTimeout = readTimeoutMs
-        conn.requestMethod = "GET"
-        conn.useCaches = false
-        for ((k, v) in headers) conn.setRequestProperty(k, v)
-        return try {
-            val code = conn.responseCode
-            val hdrs = linkedMapOf<String, String>()
-            for ((k, values) in conn.headerFields) {
-                if (k != null && !values.isNullOrEmpty()) hdrs[k.lowercase(Locale.ROOT)] = values.first().orEmpty()
-            }
-            val stream = if (code >= 400) conn.errorStream else conn.inputStream
-            WebHttpResponse(
-                code = code,
-                headers = hdrs,
-                contentType = conn.contentType ?: hdrs["content-type"],
-                stream = stream,
-                closeAction = {
-                    runCatching { stream?.close() }
-                    runCatching { conn.disconnect() }
-                },
-            )
-        } catch (t: Throwable) {
-            runCatching { conn.disconnect() }
-            throw t
-        }
-    }
-}
-
 class WebPageFetcher(
-    private val transport: WebHttpTransport = UrlConnectionWebTransport(),
+    private val transport: WebHttpTransport = PinnedSocketTransport(),
     private val dnsResolver: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() },
     private val maxBytes: Long = WebUrlSafety.MAX_DOWNLOAD_BYTES,
     private val maxRedirects: Int = WebUrlSafety.MAX_REDIRECTS,
@@ -87,6 +47,7 @@ class WebPageFetcher(
             "User-Agent" to USER_AGENT,
             "Accept" to "text/html,application/xhtml+xml,text/plain;q=0.9",
             "Accept-Language" to "zh-CN,zh;q=0.9,en;q=0.8",
+            "Accept-Encoding" to "identity",
         )
     }
 
@@ -141,7 +102,7 @@ class WebPageFetcher(
             if (!checked.allowed) return fail(checked.code, checked.message)
 
             val resp = try {
-                transport.get(checked.normalizedUrl, baseRequestHeaders(), WebUrlSafety.CONNECT_TIMEOUT_MS, WebUrlSafety.READ_TIMEOUT_MS)
+                openTransport(checked.normalizedUrl, baseRequestHeaders(), WebUrlSafety.CONNECT_TIMEOUT_MS, WebUrlSafety.READ_TIMEOUT_MS, checked)
             } catch (e: SocketTimeoutException) {
                 return fail("timeout", "读取网页超时（连接或读取超过时间限制）")
             } catch (e: Exception) {
@@ -170,6 +131,11 @@ class WebPageFetcher(
                         )
                     }
                     return fail("http_error", "目标服务器返回 HTTP ${resp.code}，无法读取网页", resp.code)
+                }
+
+                val contentEncoding = (resp.headers["content-encoding"] ?: "").trim().lowercase(Locale.ROOT)
+                if (contentEncoding.isNotEmpty() && contentEncoding != "identity") {
+                    return fail("unsupported_encoding", "服务器返回压缩编码内容（$contentEncoding），已拒绝以防压缩膨胀攻击")
                 }
 
                 val ct = (resp.contentType ?: resp.headers["content-type"]).orEmpty().lowercase(Locale.ROOT)
@@ -243,7 +209,7 @@ class WebPageFetcher(
         val check = WebUrlSafety.checkAndResolve(robotsUrl, dnsResolver)
         if (!check.allowed) return null
         val resp = try {
-            transport.get(check.normalizedUrl, baseRequestHeaders(), WebUrlSafety.ROBOTS_TIMEOUT_MS, WebUrlSafety.ROBOTS_TIMEOUT_MS)
+            openTransport(check.normalizedUrl, baseRequestHeaders(), WebUrlSafety.ROBOTS_TIMEOUT_MS, WebUrlSafety.ROBOTS_TIMEOUT_MS, check)
         } catch (_: Exception) {
             return null
         }
@@ -257,6 +223,22 @@ class WebPageFetcher(
             return null
         } finally {
             runCatching { resp.closeAction() }
+        }
+    }
+
+    private fun openTransport(
+        url: String,
+        headers: Map<String, String>,
+        connectMs: Int,
+        readMs: Int,
+        check: WebUrlSafety.UrlCheck,
+    ): WebHttpResponse {
+        val t = transport
+        val pinnedIp = check.resolvedAddresses.firstOrNull()
+        return if (t is PinnedWebHttpTransport && pinnedIp != null) {
+            t.getPinned(url, headers, connectMs, readMs, pinnedIp)
+        } else {
+            t.get(url, headers, connectMs, readMs)
         }
     }
 

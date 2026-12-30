@@ -36,6 +36,10 @@ class GeminiChatProvider(
             return@flow
         }
         val endpoint = GeminiBodyBuilder.endpoint(baseUrl, request.model)
+        if (!ProviderUrlGuard.isHttpsEndpoint(endpoint)) {
+            emit(KimiStreamEvent.Failure(null, "insecure_base_url", "API 端点必须使用 https:// 安全连接（已拦截明文 HTTP）"))
+            return@flow
+        }
         val body = try {
             GeminiBodyBuilder.buildBody(request)
         } catch (e: Exception) {
@@ -48,6 +52,7 @@ class GeminiChatProvider(
             emit(KimiStreamEvent.Failure(null, e.javaClass.simpleName, sanitize(e.message, apiKey)))
             return@flow
         }
+        connection.instanceFollowRedirects = false
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause is CancellationException) runCatching { connection.disconnect() }
         }
@@ -138,8 +143,9 @@ class GeminiChatProvider(
         }
     }
 
-    private fun sanitize(message: String?, apiKey: String): String {
-        val raw = message?.takeIf { it.isNotBlank() } ?: "网络请求失败"
-        return raw.replace(apiKey, "***").take(200)
-    }
+    private fun sanitize(message: String?, apiKey: String): String = com.osfans.trime.jarvis.security.SecretRedactor.redact(
+        message?.takeIf { it.isNotBlank() } ?: "请求失败",
+        listOf(apiKey),
+        200,
+    )
 }

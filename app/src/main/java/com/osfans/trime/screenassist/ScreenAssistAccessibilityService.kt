@@ -339,11 +339,42 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
 
     private fun bubbleBottomMargin(): Int = dp(44)
 
+    private var origEventTypesForDormancy: Int? = null
+    private var origFlagsForDormancy: Int? = null
+    private var a11yEventDormant = false
+
+    private fun applyAccessibilityEventDormancy(dormant: Boolean) {
+        if (a11yEventDormant == dormant) return
+        val info = runCatching { serviceInfo }.getOrNull() ?: return
+        if (dormant) {
+            origEventTypesForDormancy = info.eventTypes
+            origFlagsForDormancy = info.flags
+            info.eventTypes = 0
+            info.flags = 0
+        } else {
+            info.eventTypes = origEventTypesForDormancy ?: (android.view.accessibility.AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or android.view.accessibility.AccessibilityEvent.TYPE_WINDOWS_CHANGED)
+            info.flags = origFlagsForDormancy ?: android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        val ok = runCatching {
+            setServiceInfo(info)
+            true
+        }.getOrDefault(false)
+        if (ok) {
+            a11yEventDormant = dormant
+        } else if (!dormant) {
+            info.eventTypes = 0
+            info.flags = 0
+            runCatching { setServiceInfo(info) }
+        }
+    }
+
     private fun updateBubbleVisibility() {
         if (!AppPrefs.defaultInstance().screenAssist.enabled.getValue()) {
+            applyAccessibilityEventDormancy(true)
             removeBubbleView()
             return
         }
+        applyAccessibilityEventDormancy(false)
         if (bubbleView != null) return
         val size = bubbleSizePx()
         val (screenW, screenH) = displaySizePx()
@@ -814,9 +845,16 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         webPanelOpen = false
     }
 
-    private fun clearCachedData() {
+    private fun clearScreenshotBitmapCache() {
+        thumbView?.setImageDrawable(null)
+        cachedJpegBytes?.let { runCatching { it.fill(0) } }
         cachedJpegBytes = null
+        cachedThumb?.let { bmp -> if (!bmp.isRecycled) runCatching { bmp.recycle() } }
         cachedThumb = null
+    }
+
+    private fun clearCachedData() {
+        clearScreenshotBitmapCache()
         cachedSummary = ""
         cachedSelectedText = ""
         cachedFocusedTexts = emptyList()
@@ -934,6 +972,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             hasSecureFlag = secureFlag,
             screenshotErrorCode = screenshotErr,
             extraBlacklist = prefs.blacklistExtra.getValue(),
+            keyguardLocked = runCatching { (getSystemService(android.app.KeyguardManager::class.java))?.isKeyguardLocked == true }.getOrDefault(false),
         )
     }
 
@@ -945,6 +984,8 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         code == "flag_secure" -> "当前页面受系统安全保护，无法发送"
         code.startsWith("rate_limited") -> "操作太频繁，请稍后再试"
         code == "disabled" -> "屏幕助手开关未开启"
+        code == "keyguard_locked" -> "设备锁屏未解锁，已拦截"
+        code == "incognito_mode" -> "无痕浏览中，已拦截"
         code == "missing_api_key" -> "未配置模型 API Key"
         code.startsWith("network_") -> "网络连接异常，请重试"
         else -> fallback.take(40)
@@ -1369,6 +1410,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
 
         val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun mkBtn(label: String, primary: Boolean, onClick: () -> Unit): Button = Button(this).apply {
+            filterTouchesWhenObscured = true
             text = label
             textSize = 13f
             isAllCaps = false
@@ -1395,6 +1437,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             gravity = Gravity.CENTER_VERTICAL
         }
         fun mkSmallChip(label: String, desc: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            filterTouchesWhenObscured = true
             text = label
             contentDescription = desc
             textSize = 11f
@@ -1522,6 +1565,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         }
 
         fun chip(label: String, desc: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            filterTouchesWhenObscured = true
             text = label
             contentDescription = desc
             textSize = 11f
@@ -2915,6 +2959,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun onPromptRequestSettled() {
+        clearScreenshotBitmapCache()
         promptSession = PromptSessionReducer.requestFinished(promptSession)
         val allowSend = currentPlan?.allowed != false
         continueTruncBtn?.visibility = if (lastAnswerTruncated) View.VISIBLE else View.GONE
@@ -2957,7 +3002,17 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         return Bitmap.createScaledBitmap(src, (w * ratio).toInt(), (h * ratio).toInt(), true)
     }
 
+    private var lastDiagSig = ""
+    private var lastDiagWriteElapsedMs = 0L
+
     private fun writeDiag(state: String, reasonCode: String, charCount: Int, imageBytes: Int, httpStatus: Int?, elapsedMs: Long, kind: ScreenSendKind = ScreenSendKind.IMAGE_WITH_CONTEXT) {
+        val nowElapsed = SystemClock.elapsedRealtime()
+        val sig = "$state|$reasonCode|$charCount|$imageBytes|$httpStatus|${panelMode.name}|${kind.name}"
+        val dragLike = state.startsWith("bubble_")
+        val minGapMs = if (dragLike) 2_000L else 1_000L
+        if (nowElapsed - lastDiagWriteElapsedMs < minGapMs && (dragLike || sig == lastDiagSig)) return
+        lastDiagSig = sig
+        lastDiagWriteElapsedMs = nowElapsed
         runCatching {
             val obj = JsonObject(
                 mapOf(

@@ -1465,6 +1465,13 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         floatingMainHandler.post { inputView?.debugStartAiCard(option) }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (com.osfans.trime.ime.voice.AsrIdlePolicy.shouldUnloadOnTrimMemory(level)) {
+            runCatching { spaceHoldVoice.releaseLocalAsrModelsOnMemoryPressure() }
+        }
+    }
+
     fun isScreenAssistAccessibilityGranted(): Boolean = com.osfans.trime.screenassist.ScreenAssistLifecyclePolicy.isAccessibilityGrantedBySettings(
         android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
         android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED),

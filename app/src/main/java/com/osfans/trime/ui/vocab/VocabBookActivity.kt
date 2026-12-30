@@ -194,6 +194,7 @@ class VocabBookActivity : AppCompatActivity() {
         gravity = Gravity.CENTER
         isClickable = true
         isFocusable = false
+        filterTouchesWhenObscured = true
         setTextColor(if (dark) Color.rgb(230, 236, 255) else Color.rgb(38, 52, 130))
         background = GradientDrawable().apply {
             setColor(if (dark) Color.rgb(52, 60, 80) else Color.rgb(230, 235, 248))
@@ -362,6 +363,7 @@ class VocabBookActivity : AppCompatActivity() {
                 accessibilityGranted = true,
                 packageName = pkg,
                 extraBlacklist = extra,
+                keyguardLocked = runCatching { getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true }.getOrDefault(false),
             ),
             nowMs = System.currentTimeMillis(),
         )

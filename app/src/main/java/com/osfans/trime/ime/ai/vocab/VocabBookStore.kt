@@ -267,6 +267,7 @@ class FileVocabBookRepository(
         synchronized(lock) {
             cached = emptyList()
             saveToDisk(emptyList())
+            File(dir, "$FILE_NAME.tmp").delete()
         }
     }
 

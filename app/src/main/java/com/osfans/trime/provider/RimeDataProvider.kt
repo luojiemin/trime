@@ -88,7 +88,15 @@ class RimeDataProvider : DocumentsProvider() {
         return docIdPrefix!!
     }
 
-    private fun fileFromDocId(docId: String) = File(docIdPrefix(), docId)
+    private fun fileFromDocId(docId: String): File {
+        if (!ensureBaseDir()) throw FileNotFoundException("App files dir is not available")
+        return RimeDataPathPolicy.safeResolveWithinRoot(File(docIdPrefix()), baseDir!!, docId)
+    }
+
+    private fun checkInsideRoot(target: File): File {
+        val base = baseDir ?: throw FileNotFoundException("App files dir is not available")
+        return RimeDataPathPolicy.checkCanonicalInside(base, target)
+    }
 
     private fun ensureBaseDir(): Boolean {
         if (baseDir != null && docIdPrefix != null) return true
@@ -200,7 +208,10 @@ class RimeDataProvider : DocumentsProvider() {
     override fun isChildDocument(
         parentDocumentId: String,
         documentId: String,
-    ): Boolean = documentId.startsWith(parentDocumentId)
+    ): Boolean {
+        if (!ensureBaseDir()) return false
+        return RimeDataPathPolicy.isStrictChildDoc(baseDir!!, File(docIdPrefix()), parentDocumentId, documentId)
+    }
 
     @Throws(FileNotFoundException::class)
     override fun copyDocument(
@@ -233,7 +244,14 @@ class RimeDataProvider : DocumentsProvider() {
         displayName: String,
     ): String {
         val oldFile = fileFromDocId(documentId)
-        val newFile = oldFile.resolveSibling(displayName)
+        if (oldFile.canonicalFile.path == baseDir?.canonicalFile?.path) {
+            throw SecurityException("Cannot rename root document itself")
+        }
+        val safeName = RimeDataPathPolicy.safeDisplayName(displayName)
+        val newFile = checkInsideRoot(oldFile.resolveSibling(safeName))
+        if (newFile.canonicalFile.path == baseDir?.canonicalFile?.path) {
+            throw SecurityException("Cannot rename root document over itself")
+        }
         if (newFile.exists()) {
             throw FileNotFoundException("renameDocument id=$documentId to $displayName failed: target exists")
         }
@@ -262,6 +280,12 @@ class RimeDataProvider : DocumentsProvider() {
         val q = query.lowercase()
         fileFromDocId(rootId)
             .walk()
+            .filter {
+                runCatching {
+                    checkInsideRoot(it)
+                    true
+                }.getOrDefault(false)
+            }
             .filter { it.name.lowercase().contains(q) }
             .take(SEARCH_RESULTS_LIMIT)
             .forEach { newRowFromFile(it) }
@@ -280,11 +304,12 @@ class RimeDataProvider : DocumentsProvider() {
         parentDocumentId: String,
         displayName: String,
     ): File {
+        val safeName = RimeDataPathPolicy.safeDisplayName(displayName)
         val parent = fileFromDocId(parentDocumentId)
-        var newFile = parent.resolve(displayName)
+        var newFile = checkInsideRoot(parent.resolve(safeName))
         var noConflictId = 2
         while (newFile.exists()) {
-            newFile = parent.resolve("$displayName ($noConflictId)")
+            newFile = checkInsideRoot(parent.resolve("$safeName ($noConflictId)"))
             noConflictId += 1
         }
         return newFile

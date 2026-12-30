@@ -40,9 +40,8 @@ class KimiKeyStore(context: Context) {
                 String(cipher.doFinal(cipherText), Charsets.UTF_8).takeIf { it.isNotBlank() }
             }.getOrNull()
         }
-        return prefs.getString(KEY_FALLBACK_B64, null)?.let { encodedLegacy ->
-            runCatching { String(Base64.decode(encodedLegacy, Base64.NO_WRAP), Charsets.UTF_8).ifBlank { null } }.getOrNull()
-        }
+        // Plaintext Base64 fallback is forbidden: only AndroidKeyStore AES-GCM ciphertext is ever read.
+        return null
     }
 
     fun save(key: String): Boolean {
@@ -51,26 +50,23 @@ class KimiKeyStore(context: Context) {
             clear()
             return true
         }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            runCatching {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
-                val iv = cipher.iv
-                val cipherText = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
-                val combined = iv + cipherText
-                prefs.edit()
-                    .remove(KEY_FALLBACK_B64)
-                    .putString(KEY_CIPHER, Base64.encodeToString(combined, Base64.NO_WRAP))
-                    .apply()
-                true
-            }.getOrDefault(false)
-        } else {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            // Refuse plaintext persistence on API < 23 instead of falling back to Base64.
+            prefs.edit().remove(KEY_FALLBACK_B64).apply()
+            return false
+        }
+        return runCatching {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateSecretKey())
+            val iv = cipher.iv
+            val cipherText = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
+            val combined = iv + cipherText
             prefs.edit()
-                .remove(KEY_CIPHER)
-                .putString(KEY_FALLBACK_B64, Base64.encodeToString(clean.toByteArray(Charsets.UTF_8), Base64.NO_WRAP))
+                .remove(KEY_FALLBACK_B64)
+                .putString(KEY_CIPHER, Base64.encodeToString(combined, Base64.NO_WRAP))
                 .apply()
             true
-        }
+        }.getOrDefault(false)
     }
 
     fun clear() {

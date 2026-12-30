@@ -11,11 +11,11 @@ import java.net.URI
 
 object WebUrlSafety {
     const val MAX_REDIRECTS = 3
-    const val MAX_DOWNLOAD_BYTES = 1_500_000L
+    const val MAX_DOWNLOAD_BYTES = 2_000_000L
     const val MAX_ROBOTS_BYTES = 64 * 1024L
-    const val MAX_BODY_CHARS = 10_000
-    const val CONNECT_TIMEOUT_MS = 8_000
-    const val READ_TIMEOUT_MS = 10_000
+    const val MAX_BODY_CHARS = 12_000
+    const val CONNECT_TIMEOUT_MS = 10_000
+    const val READ_TIMEOUT_MS = 15_000
     const val ROBOTS_TIMEOUT_MS = 4_000
 
     data class UrlCheck(
@@ -26,9 +26,12 @@ object WebUrlSafety {
         val scheme: String = "",
         val host: String = "",
         val port: Int = -1,
+        val resolvedAddresses: List<InetAddress> = emptyList(),
     )
 
     private fun deny(code: String, message: String) = UrlCheck(false, code, message)
+
+    private val LITERAL_IP_RE = Regex("^(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:\\.(?:0[xX][0-9a-fA-F]+|[0-9]+)){0,3}$")
 
     private fun cleanHost(rawHost: String?): String = rawHost.orEmpty().trim().removePrefix("[").removeSuffix("]").trimEnd('.').lowercase()
 
@@ -95,15 +98,69 @@ object WebUrlSafety {
         if (host == "localhost" || host.endsWith(".localhost") || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".home.arpa")) {
             return deny("local_hostname", "已拦截 localhost 或本地内网主机名")
         }
-        val looksLiteralIp = host.all { it.isDigit() || it == '.' } || host.contains(':')
+        val looksLiteralIp = host.contains(':') || LITERAL_IP_RE.matches(host)
         if (looksLiteralIp) {
-            val addr = runCatching { InetAddress.getByName(host) }.getOrNull()
-                ?: return deny("invalid_host", "IP 地址格式无效")
-            if (isBlockedAddress(addr)) {
+            val addr: InetAddress? = if (host.contains(':')) {
+                runCatching { InetAddress.getByName(host) }.getOrNull()
+            } else {
+                parseLegacyIpv4(host) ?: return deny("invalid_host", "IPv4 字面量格式无效")
+            }
+            if (addr == null || isBlockedAddress(addr)) {
                 return deny("private_or_loopback_ip", "已拦截回环/私网/链路本地 IP 地址（SSRF 防护）")
             }
         }
         return UrlCheck(true, "ok", "ok", trimmed, scheme, host, uri.port)
+    }
+
+    /** inet_aton semantics: 1-4 parts, decimal, 0x hex or leading-0 octal; 1 part=32bit, 2=8+24, 3=8+8+16, 4=8+8+8+8. */
+    internal fun parseLegacyIpv4(host: String): InetAddress? {
+        val parts = host.split('.')
+        if (parts.isEmpty() || parts.size > 4 || parts.any { it.isEmpty() }) return null
+        val nums = LongArray(parts.size)
+        for (idx in parts.indices) {
+            val p = parts[idx]
+            val (radix, digits) = when {
+                p.startsWith("0x", ignoreCase = true) -> 16 to p.substring(2)
+                p.length > 1 && p.startsWith('0') -> 8 to p.substring(1)
+                else -> 10 to p
+            }
+            if (digits.isEmpty()) return null
+            val v = digits.toLongOrNull(radix) ?: return null
+            if (v < 0) return null
+            nums[idx] = v
+        }
+        val bytes = ByteArray(4)
+        when (nums.size) {
+            1 -> {
+                if (nums[0] > 0xFFFFFFFFL) return null
+                val v = nums[0]
+                for (i in 0..3) bytes[i] = ((v ushr (24 - i * 8)) and 0xFF).toByte()
+            }
+
+            2 -> {
+                if (nums[0] > 0xFF || nums[1] > 0xFFFFFF) return null
+                bytes[0] = nums[0].toByte()
+                bytes[1] = ((nums[1] ushr 16) and 0xFF).toByte()
+                bytes[2] = ((nums[1] ushr 8) and 0xFF).toByte()
+                bytes[3] = (nums[1] and 0xFF).toByte()
+            }
+
+            3 -> {
+                if (nums[0] > 0xFF || nums[1] > 0xFF || nums[2] > 0xFFFF) return null
+                bytes[0] = nums[0].toByte()
+                bytes[1] = nums[1].toByte()
+                bytes[2] = ((nums[2] ushr 8) and 0xFF).toByte()
+                bytes[3] = (nums[2] and 0xFF).toByte()
+            }
+
+            else -> {
+                for (i in 0..3) {
+                    if (nums[i] > 0xFF) return null
+                    bytes[i] = nums[i].toByte()
+                }
+            }
+        }
+        return InetAddress.getByAddress(bytes)
     }
 
     fun checkAndResolve(rawUrl: String, resolver: (String) -> List<InetAddress> = { InetAddress.getAllByName(it).toList() }): UrlCheck {
@@ -118,7 +175,7 @@ object WebUrlSafety {
         if (addresses.any { isBlockedAddress(it) }) {
             return deny("private_or_loopback_ip", "域名解析指向回环/私网/内网 IP，已拦截（SSRF 防护）")
         }
-        return syntax
+        return syntax.copy(resolvedAddresses = addresses)
     }
 
     fun resolveRedirectUrl(currentUrl: String, location: String?): UrlCheck {

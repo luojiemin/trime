@@ -16,12 +16,18 @@ object AiHistorySanitizer {
     private val BASE64_BLOB_RE = Regex("[A-Za-z0-9+/]{240,}={0,2}")
     private val SK_KEY_RE = Regex("\\b(sk|pk)-[A-Za-z0-9_-]{8,}")
     private val GOOGLE_KEY_RE = Regex("\\bAIza[A-Za-z0-9_-]{10,}")
+    private val BEARER_RE = Regex("\\bBearer\\s+[A-Za-z0-9._~+/=-]{4,}", RegexOption.IGNORE_CASE)
+    private val JWT_RE = Regex("\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{6,}\\.[A-Za-z0-9_-]{4,}")
+    private val QUERY_SECRET_RE = Regex("([?&\\s]|^)((?:token|api_key|apikey|access_token|password|secret)=)[^&\\s#]+", RegexOption.IGNORE_CASE)
 
     const val MAX_STORED_MESSAGE_CHARS = 12_000
 
     fun sanitizeText(raw: String, maxChars: Int = MAX_STORED_MESSAGE_CHARS): String = raw
         .replace(DATA_IMAGE_RE, "[图片数据不保存]")
         .replace(BASE64_BLOB_RE, "[长编码块已省略]")
+        .replace(BEARER_RE, "Bearer [REDACTED]")
+        .replace(JWT_RE, "[JWT已脱敏]")
+        .replace(QUERY_SECRET_RE, "$1$2[REDACTED]")
         .replace(SK_KEY_RE, "[REDACTED_KEY]")
         .replace(GOOGLE_KEY_RE, "[REDACTED_KEY]")
         .take(maxChars.coerceAtLeast(1))
@@ -210,6 +216,7 @@ class FileAiHistoryRepository(
     override fun clearAll(): Unit = synchronized(lock) {
         cached = emptyList()
         saveToDisk(emptyList())
+        File(dir, "$FILE_NAME.tmp").delete()
     }
 
     fun storageFilePath(): String = targetFile.absolutePath

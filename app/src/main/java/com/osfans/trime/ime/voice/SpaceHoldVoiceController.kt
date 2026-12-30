@@ -222,6 +222,10 @@ class SpaceHoldVoiceController(
         spaceView = null
     }
 
+    fun releaseLocalAsrModelsOnMemoryPressure() {
+        localEngine?.releaseModelsForMemoryPressure()
+    }
+
     fun onDestroy() {
         if (debugActive === this) debugActive = null
         onInputSessionEnded()

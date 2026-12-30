@@ -55,12 +55,17 @@ class KimiClient(
             return@flow
         }
         val endpoint = KimiConfig.resolveEndpoint(baseUrl)
+        if (!com.osfans.trime.ime.ai.provider.ProviderUrlGuard.isHttpsEndpoint(endpoint)) {
+            emit(KimiStreamEvent.Failure(null, "insecure_base_url", "API 端点必须使用 https:// 安全连接（已拦截明文 HTTP）"))
+            return@flow
+        }
         val connection = try {
             URL(endpoint).openConnection() as HttpURLConnection
         } catch (e: Exception) {
             emit(KimiStreamEvent.Failure(null, e.javaClass.simpleName, sanitize(e.message, apiKey)))
             return@flow
         }
+        connection.instanceFollowRedirects = false
 
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause is CancellationException) runCatching { connection.disconnect() }
@@ -164,7 +169,7 @@ class KimiClient(
 
     private fun sanitize(message: String?, apiKey: String): String {
         val raw = message?.takeIf { it.isNotBlank() } ?: "未知网络错误"
-        return raw.replace(apiKey, "***").take(200)
+        return com.osfans.trime.jarvis.security.SecretRedactor.redact(raw, listOf(apiKey), 200)
     }
 
     companion object {

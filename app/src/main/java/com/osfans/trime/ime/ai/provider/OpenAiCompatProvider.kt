@@ -46,6 +46,10 @@ class OpenAiCompatProvider(
             return@flow
         }
         val endpoint = endpointFor(baseUrl)
+        if (!ProviderUrlGuard.isHttpsEndpoint(endpoint)) {
+            emit(KimiStreamEvent.Failure(null, "insecure_base_url", "API 端点必须使用 https:// 安全连接（已拦截明文 HTTP）"))
+            return@flow
+        }
         val body = try {
             OpenAiChatBodyBuilder.buildBody(id, request, stream = true)
         } catch (e: Exception) {
@@ -58,6 +62,7 @@ class OpenAiCompatProvider(
             emit(KimiStreamEvent.Failure(null, e.javaClass.simpleName, sanitize(e.message, apiKey)))
             return@flow
         }
+        connection.instanceFollowRedirects = false
 
         val cancelHandle = currentCoroutineContext().job.invokeOnCompletion { cause ->
             if (cause is CancellationException) runCatching { connection.disconnect() }
@@ -143,7 +148,7 @@ class OpenAiCompatProvider(
 
     private fun sanitize(message: String?, apiKey: String): String {
         val raw = message?.takeIf { it.isNotBlank() } ?: "网络请求失败"
-        return raw.replace(apiKey, "***").take(200)
+        return com.osfans.trime.jarvis.security.SecretRedactor.redact(raw, listOf(apiKey), 200)
     }
 }
 
