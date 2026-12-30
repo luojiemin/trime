@@ -179,6 +179,46 @@ class KimiSettingsFragment : PaddingPreferenceFragment() {
                 },
             )
 
+            addPreference(
+                ListPreference(ctx).apply {
+                    key = AppPrefs.Kimi.ANSWER_LENGTH
+                    isIconSpaceReserved = false
+                    title = "AI 回答长度偏好（问AI / 屏AI）"
+                    entries = arrayOf("简洁", "标准（默认）", "详细")
+                    entryValues = arrayOf("brief", "standard", "detailed")
+                    setDefaultValue("standard")
+                    summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+                },
+            )
+            addPreference(
+                SwitchPreference(ctx).apply {
+                    key = AppPrefs.Kimi.DEEP_MODE
+                    isIconSpaceReserved = false
+                    title = "AI 深入模式（默认关闭）"
+                    summary = "开启后使用更高推理强度与更大输出预算；预计更慢、更耗额度，复杂推理才建议开启。失败可在卡片重试。"
+                    setDefaultValue(false)
+                },
+            )
+            addPreference(
+                ListPreference(ctx).apply {
+                    key = AppPrefs.Kimi.HISTORY_RETENTION
+                    isIconSpaceReserved = false
+                    title = "AI 历史会话保留期"
+                    entries = arrayOf("7 天", "30 天（默认）", "永久")
+                    entryValues = arrayOf("7", "30", "forever")
+                    setDefaultValue("30")
+                    summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+                },
+            )
+            addPreference(
+                Preference(ctx).apply {
+                    isIconSpaceReserved = false
+                    isSelectable = false
+                    title = "AI 历史与追问说明"
+                    summary = "键盘问AI与屏AI共用本地会话模型：屏AI「问历史」或键盘问AI卡片「问历史」可搜索、打开继续追问、单条删除与清空（清空需二次确认）。默认只保存脱敏文字与截断/错误状态，不存截图、图片base64、API Key；被密码/无痕/黑名单/隐私闸拦截的会话不入库。容量上限约 50 万字 / 100 个会话，按最近更新确定性淘汰。"
+                },
+            )
+
             statusPreference = Preference(ctx).apply {
                 key = "kimi_config_status"
                 isIconSpaceReserved = false

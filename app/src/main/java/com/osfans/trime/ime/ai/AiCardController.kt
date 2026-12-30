@@ -7,8 +7,12 @@ package com.osfans.trime.ime.ai
 
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.os.SystemClock
+import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.View
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -29,12 +33,25 @@ import com.osfans.trime.ime.ai.provider.AiProviders
 import com.osfans.trime.ime.ai.provider.NetworkErrorSupport
 import com.osfans.trime.ime.ai.provider.ProviderEndpointResolver
 import com.osfans.trime.ime.ai.provider.completeText
+import com.osfans.trime.ime.ai.session.AiAnswerLength
+import com.osfans.trime.ime.ai.session.AiChatSession
+import com.osfans.trime.ime.ai.session.AiHistoryPolicy
+import com.osfans.trime.ime.ai.session.AiHistoryRuntime
+import com.osfans.trime.ime.ai.session.AiOutputPolicy
+import com.osfans.trime.ime.ai.session.AiSessionResult
+import com.osfans.trime.ime.ai.session.AiSessionRunner
+import com.osfans.trime.ime.ai.session.AiSessionSource
+import com.osfans.trime.ime.ai.session.AiTurnKind
+import com.osfans.trime.ime.ai.session.RunTurnParams
+import com.osfans.trime.ime.ai.session.RunnerEndpoint
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.input.InputPrivacyGuard
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.kodein.di.DI
 import org.kodein.di.DIAware
 import org.kodein.di.instance
@@ -64,7 +81,30 @@ class AiCardController(
     private val cancelButton: TextView
     private val replaceButton: TextView
     private val appendButton: TextView
+    private val copyButton: TextView
     private val scrollView: ScrollView
+    private val historyScroll: ScrollView
+    private val historyItems: LinearLayout
+    private val historyBar: LinearLayout
+    private val historyBackBtn: TextView
+    private val historySearchBtn: TextView
+    private val historyClearBtn: TextView
+    private val actionScroll: HorizontalScrollView
+    private val lengthButton: TextView
+    private val deepButton: TextView
+    private val expandButton: TextView
+    private val continueButton: TextView
+    private val fieldFollowupButton: TextView
+    private val historyButton: TextView
+
+    private val historyRepository by lazy { AiHistoryRuntime.repository(service) }
+    private val sessionRunner by lazy {
+        AiSessionRunner(historyRepository) { id -> providers.getOrPut(id) { AiProviders.create(id) } }
+    }
+    private var activeSession: AiChatSession? = null
+    private var lastAssistantText: String = ""
+    private var clearConfirmUntilMs = 0L
+    private var retryLastTurn: (() -> Unit)? = null
 
     val root: View
 
@@ -95,9 +135,24 @@ class AiCardController(
         cancelButton = view.findViewById(R.id.ai_cancel)
         replaceButton = view.findViewById(R.id.ai_replace)
         appendButton = view.findViewById(R.id.ai_append)
+        copyButton = view.findViewById(R.id.ai_copy)
         scrollView = view.findViewById(R.id.ai_scroll)
+        historyScroll = view.findViewById(R.id.ai_history_scroll)
+        historyItems = view.findViewById(R.id.ai_history_items)
+        historyBar = view.findViewById(R.id.ai_history_bar)
+        historyBackBtn = view.findViewById(R.id.ai_history_back)
+        historySearchBtn = view.findViewById(R.id.ai_history_search)
+        historyClearBtn = view.findViewById(R.id.ai_history_clear)
+        actionScroll = view.findViewById(R.id.ai_action_scroll)
+        lengthButton = view.findViewById(R.id.ai_length_btn)
+        deepButton = view.findViewById(R.id.ai_deep_btn)
+        expandButton = view.findViewById(R.id.ai_expand_btn)
+        continueButton = view.findViewById(R.id.ai_continue_btn)
+        fieldFollowupButton = view.findViewById(R.id.ai_field_followup_btn)
+        historyButton = view.findViewById(R.id.ai_history_btn)
 
         styleViews()
+        refreshOptionButtons()
         closeButton.setOnClickListener { dismissCard() }
         cancelButton.setOnClickListener { onCancelOrCloseClicked() }
         replaceButton.setOnClickListener {
@@ -106,6 +161,16 @@ class AiCardController(
         appendButton.setOnClickListener {
             if (actionMode == AiActionMode.OB_TOOL) startObToolPreview() else onManualAppend()
         }
+        copyButton.setOnClickListener { copyCurrentAnswer() }
+        lengthButton.setOnClickListener { cycleLengthPreference() }
+        deepButton.setOnClickListener { toggleDeepModePreference() }
+        expandButton.setOnClickListener { startSessionTurn("", AiTurnKind.EXPAND, sessionAtCall = activeSession) }
+        continueButton.setOnClickListener { startSessionTurn("", AiTurnKind.CONTINUE_TRUNCATED, sessionAtCall = activeSession) }
+        fieldFollowupButton.setOnClickListener { onFieldFollowUpClicked() }
+        historyButton.setOnClickListener { showHistoryList() }
+        historyBackBtn.setOnClickListener { hideHistoryList() }
+        historySearchBtn.setOnClickListener { onHistoryFilterClicked() }
+        historyClearBtn.setOnClickListener { onHistoryClearClicked() }
         view.visibility = View.GONE
     }
 
@@ -121,13 +186,51 @@ class AiCardController(
         statusView.setTextColor(subColor)
         outputView.setTextColor(textColor)
         closeButton.setTextColor(textColor)
-        listOf(cancelButton, replaceButton, appendButton).forEach { btn ->
+        listOf(cancelButton, replaceButton, appendButton, copyButton).forEach { btn ->
             btn.background = GradientDrawable().apply {
                 setColor(scope.colors.hilitedCandidateBackColor)
                 cornerRadius = service.dp(8).toFloat()
             }
             btn.setTextColor(scope.colors.hilitedCandidateTextColor)
         }
+        listOf(lengthButton, deepButton, expandButton, continueButton, fieldFollowupButton, historyButton, historyBackBtn, historySearchBtn, historyClearBtn).forEach { btn ->
+            btn.isFocusable = false
+            btn.background = GradientDrawable().apply {
+                setColor(scope.colors.hilitedCandidateBackColor)
+                cornerRadius = service.dp(7).toFloat()
+            }
+            btn.setTextColor(scope.colors.hilitedCandidateTextColor)
+        }
+    }
+
+    private fun refreshOptionButtons() {
+        val prefs = AppPrefs.defaultInstance().kimi
+        val len = AiAnswerLength.fromWire(prefs.answerLength.getValue())
+        lengthButton.text = len.label
+        val deep = prefs.deepMode.getValue()
+        deepButton.text = if (deep) "深入·开" else "深入"
+        deepButton.alpha = if (deep) 1f else 0.75f
+    }
+
+    private fun cycleLengthPreference() {
+        val prefs = AppPrefs.defaultInstance().kimi
+        val cur = AiAnswerLength.fromWire(prefs.answerLength.getValue())
+        val next = when (cur) {
+            AiAnswerLength.STANDARD -> AiAnswerLength.DETAILED
+            AiAnswerLength.DETAILED -> AiAnswerLength.BRIEF
+            AiAnswerLength.BRIEF -> AiAnswerLength.STANDARD
+        }
+        prefs.answerLength.setValue(next.wire)
+        refreshOptionButtons()
+        statusView.text = "回答长度已切为「${next.label}」" + (if (prefs.deepMode.getValue()) " · ${AiOutputPolicy.DEEP_MODE_STATUS_NOTE}" else "")
+    }
+
+    private fun toggleDeepModePreference() {
+        val prefs = AppPrefs.defaultInstance().kimi
+        val next = !prefs.deepMode.getValue()
+        prefs.deepMode.setValue(next)
+        refreshOptionButtons()
+        statusView.text = if (next) AiOutputPolicy.DEEP_MODE_STATUS_NOTE else "深入模式已关闭"
     }
 
     fun start(option: String) {
@@ -145,6 +248,9 @@ class AiCardController(
 
         root.visibility = View.VISIBLE
         applyGuard.reset()
+        retryLastTurn = null
+        continueButton.visibility = View.GONE
+        hideHistoryList()
         replaceButton.isEnabled = false
         appendButton.isEnabled = false
         updateButtonsAlpha()
@@ -204,6 +310,11 @@ class AiCardController(
             cancelButton.text = "关闭"
             cancelButton.isEnabled = true
             updateButtonsAlpha()
+            return
+        }
+
+        if (mode == AiActionMode.ASK) {
+            startSessionTurn(currentSnapshot.promptText(), AiTurnKind.NEW_TOPIC, sessionAtCall = null)
             return
         }
 
@@ -680,7 +791,7 @@ class AiCardController(
     }
 
     private fun updateButtonsAlpha() {
-        listOf(cancelButton, replaceButton, appendButton).forEach { btn ->
+        listOf(cancelButton, replaceButton, appendButton, copyButton).forEach { btn ->
             btn.alpha = if (btn.isEnabled) 1f else 0.4f
         }
     }
@@ -742,7 +853,8 @@ class AiCardController(
 
     private fun onManualAppend() {
         if (reducer.state is AiStreamState.Failed) {
-            start(lastOption)
+            val retry = retryLastTurn
+            if (retry != null) retry() else start(lastOption)
             return
         }
         val state = reducer.state as? AiStreamState.Succeeded ?: return
@@ -762,17 +874,370 @@ class AiCardController(
         cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
     }.getOrDefault(false)
 
+    private fun onFieldFollowUpClicked() {
+        val block = InputPrivacyGuard.blockReason(service.currentInputEditorInfo)
+        if (block != null) {
+            titleView.text = "追问 · 隐私保护拦截"
+            statusView.text = "未读取输入框明文 · 未发起网络请求"
+            statusView.setTextColor(Color.rgb(0xB5, 0x2B, 0x1F))
+            outputView.text = block
+            return
+        }
+        val snap = inputTextController.captureSnapshot()
+        val q = snap?.promptText()?.trim().orEmpty()
+        if (q.isBlank()) {
+            statusView.text = "请先在输入框输入追问内容，再点「输入框追问」"
+            return
+        }
+        snapshot = snap
+        startSessionTurn(q, AiTurnKind.FOLLOW_UP, sessionAtCall = activeSession)
+    }
+
+    private fun startSessionTurn(
+        question: String,
+        kind: AiTurnKind,
+        sessionAtCall: AiChatSession?,
+    ) {
+        val privacyBlock = InputPrivacyGuard.blockReason(service.currentInputEditorInfo)
+        if (privacyBlock != null) {
+            titleView.text = "问 AI · 隐私保护拦截"
+            statusView.text = "未发起网络请求 · 未写入历史"
+            statusView.setTextColor(Color.rgb(0xB5, 0x2B, 0x1F))
+            outputView.text = privacyBlock
+            return
+        }
+        if (kind != AiTurnKind.NEW_TOPIC && sessionAtCall == null) {
+            statusView.text = "当前还没有可追问的会话：请先问AI或在「问历史」中打开一个会话"
+            return
+        }
+
+        activeJob?.cancel()
+        val seq = ++requestSeq
+        val epochAtStart = inputSessionEpoch
+        actionMode = AiActionMode.ASK
+        hideHistoryList()
+        applyGuard.reset()
+
+        val baseSession = if (kind == AiTurnKind.NEW_TOPIC) null else sessionAtCall
+        val sessionId = baseSession?.sessionId ?: AiHistoryRuntime.newSessionId()
+        val providerId = if (baseSession != null) AiProviderId.fromWire(baseSession.provider) else AiProviderId.fromWire(AppPrefs.defaultInstance().kimi.chatProvider.getValue())
+        activeProviderLabel = providerId.displayName
+        val ep = ProviderEndpointResolver.resolve(service, providerId, vision = false)
+        if (ep.apiKey.isNullOrBlank()) {
+            titleView.text = "问 AI · 未配置 API Key"
+            outputView.text = "尚未配置 ${providerId.displayName} API Key，请在主界面「Kimi AI settings」配置后点重试"
+            statusView.text = "未发起网络请求 · 未写入历史"
+            cancelButton.text = "关闭"
+            updateButtonsAlpha()
+            return
+        }
+
+        val prefs = AppPrefs.defaultInstance().kimi
+        val length = AiAnswerLength.fromWire(prefs.answerLength.getValue())
+        val deep = prefs.deepMode.getValue()
+        val kindLabel = when (kind) {
+            AiTurnKind.NEW_TOPIC -> "问 AI"
+            AiTurnKind.EXPAND -> "继续展开"
+            AiTurnKind.CONTINUE_TRUNCATED -> "截断续答"
+            else -> "继续追问"
+        }
+        titleView.text = "$kindLabel · 生成中"
+        statusView.text = "会话 ${sessionId.take(6)}… · ${length.label}档" + (if (deep) " · ${AiOutputPolicy.DEEP_MODE_STATUS_NOTE}" else "")
+        statusView.setTextColor(scope.colors.commentTextColor)
+        outputView.text = if (kind == AiTurnKind.CONTINUE_TRUNCATED) lastAssistantText.ifEmpty { "正在从上次中断处续写…" } else "正在连接模型…"
+        continueButton.visibility = View.GONE
+        reducer = KimiStreamReducer().apply { start(System.currentTimeMillis()) }
+        setApplyButtonsEnabled(false, false)
+        cancelButton.text = "停止"
+        cancelButton.isEnabled = true
+        updateButtonsAlpha()
+        scrollToBottom()
+
+        retryLastTurn = { startSessionTurn(question, kind, sessionAtCall = baseSession) }
+        val allowPersistNow = InputPrivacyGuard.blockReason(service.currentInputEditorInfo) == null
+
+        activeJob = service.lifecycleScope.launch {
+            try {
+                val result = sessionRunner.runTurn(
+                    RunTurnParams(
+                        sessionId = sessionId,
+                        source = baseSession?.source ?: AiSessionSource.KEYBOARD_ASK,
+                        existingSession = baseSession,
+                        userText = question,
+                        storeUserText = question,
+                        kind = kind,
+                        provider = providerId,
+                        endpoint = RunnerEndpoint(ep.baseUrl, ep.apiKey, ep.model),
+                        baseSystemPrompt = "你是准确的中文助手，直接回答用户问题，不输出无关寒暄。",
+                        length = length,
+                        deepMode = deep,
+                        image = null,
+                        allowPersist = allowPersistNow,
+                        isStale = { seq != requestSeq || epochAtStart != inputSessionEpoch || root.visibility != View.VISIBLE },
+                        onPartial = { partial ->
+                            withContext(Dispatchers.Main.immediate) {
+                                if (seq == requestSeq && root.visibility == View.VISIBLE) {
+                                    outputView.text = if (kind == AiTurnKind.CONTINUE_TRUNCATED) lastAssistantText + partial else partial
+                                    statusView.text = "流式接收中 · 已收 ${partial.length} 字"
+                                    scrollToBottom()
+                                }
+                            }
+                        },
+                    ),
+                )
+                if (seq != requestSeq || epochAtStart != inputSessionEpoch) return@launch
+                cancelButton.text = "关闭"
+                when (result) {
+                    is AiSessionResult.Ok -> {
+                        activeSession = result.session
+                        lastAssistantText = result.answerText
+                        reducer = KimiStreamReducer(
+                            AiStreamState.Succeeded(result.answerText, result.session.model, result.httpStatus, result.elapsedMs, result.finishReason),
+                        )
+                        renderState(reducer.state, appliedNote = null)
+                        if (result.isTruncated) {
+                            titleView.text = "问 AI · 回答被长度截断"
+                            statusView.text = "回答被长度截断（${result.finishReason}），未当作完整答案，请点上方「继续」接着生成"
+                            statusView.setTextColor(Color.rgb(0xB5, 0x2B, 0x1F))
+                            continueButton.visibility = View.VISIBLE
+                        } else {
+                            titleView.text = if (kind == AiTurnKind.NEW_TOPIC) "问 AI · 已完成" else "$kindLabel · 已完成"
+                            continueButton.visibility = View.GONE
+                            statusView.text = statusView.text.toString() + " · ${result.session.messages.size} 条会话消息"
+                        }
+                        updateButtonsAlpha()
+                        scrollToBottom()
+                    }
+
+                    is AiSessionResult.Failed -> {
+                        if (result.session != null) activeSession = result.session
+                        lastAssistantText = ""
+                        reducer = KimiStreamReducer(
+                            AiStreamState.Failed(result.errorType, result.message, result.httpStatus, result.partialText, 0L),
+                        )
+                        renderState(reducer.state, appliedNote = null)
+                        if (result.errorType == "length_empty") {
+                            titleView.text = "问 AI · 长度截断无正文"
+                            statusView.text = result.message
+                        }
+                        continueButton.visibility = View.GONE
+                        cancelButton.text = "关闭"
+                        updateButtonsAlpha()
+                    }
+
+                    is AiSessionResult.Blocked -> {
+                        reducer = KimiStreamReducer()
+                        titleView.text = "问 AI · 已拦截"
+                        outputView.text = result.message
+                        statusView.text = "未发起网络请求 · 未写入历史"
+                        setApplyButtonsEnabled(false, false)
+                        cancelButton.text = "关闭"
+                        continueButton.visibility = View.GONE
+                        updateButtonsAlpha()
+                    }
+
+                    is AiSessionResult.Stale -> Unit
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (seq == requestSeq) {
+                    reducer = KimiStreamReducer(AiStreamState.Failed(e.javaClass.simpleName, e.message ?: "调用异常", null, "", 0L))
+                    renderState(reducer.state, null)
+                    continueButton.visibility = View.GONE
+                    cancelButton.text = "关闭"
+                    updateButtonsAlpha()
+                }
+            }
+        }
+    }
+
+    private fun copyCurrentAnswer() {
+        val text = when (val s = reducer.state) {
+            is AiStreamState.Succeeded -> s.text
+            else -> lastAssistantText.ifBlank { if (root.visibility == View.VISIBLE) outputView.text.toString() else "" }
+        }
+        if (text.isBlank()) {
+            statusView.text = "当前没有可复制的回答正文"
+            return
+        }
+        runCatching {
+            val cm = service.getSystemService(android.content.ClipboardManager::class.java)
+            cm?.setPrimaryClip(android.content.ClipData.newPlainText("trime_ai_answer", text))
+            statusView.text = "已复制回答到剪贴板（手动复制，未改写输入框）"
+        }.onFailure { statusView.text = "复制失败：系统剪贴板暂不可用" }
+    }
+
+    private fun showHistoryList() {
+        scrollView.visibility = View.GONE
+        historyScroll.visibility = View.VISIBLE
+        historyBar.visibility = View.VISIBLE
+        historyClearBtn.text = "清空历史"
+        clearConfirmUntilMs = 0L
+        titleView.text = "问历史 · 本地会话"
+        statusView.text = "点会话打开继续追问；右侧「删除」删单条；「清空历史」需二次确认"
+        renderHistoryRows(query = "")
+    }
+
+    private fun hideHistoryList() {
+        historyScroll.visibility = View.GONE
+        historyBar.visibility = View.GONE
+        scrollView.visibility = View.VISIBLE
+        historyClearBtn.text = "清空历史"
+        clearConfirmUntilMs = 0L
+    }
+
+    private fun onHistoryFilterClicked() {
+        val block = InputPrivacyGuard.blockReason(service.currentInputEditorInfo)
+        val q = if (block != null) "" else inputTextController.captureSnapshot()?.promptText()?.trim().orEmpty()
+        renderHistoryRows(query = q)
+        statusView.text = if (q.isEmpty()) "未在输入框填写筛选词（或当前为保护框），已显示全部最近历史" else "按输入框筛选词「${q.take(20)}」过滤历史"
+    }
+
+    private fun onHistoryClearClicked() {
+        val now = SystemClock.elapsedRealtime()
+        if (now > clearConfirmUntilMs) {
+            clearConfirmUntilMs = now + 4_000L
+            historyClearBtn.text = "确认清空全部？"
+            statusView.text = "4 秒内再点一次「确认清空全部？」才会删除本地 AI 历史（不影响输入框与 Vault）"
+            return
+        }
+        clearConfirmUntilMs = 0L
+        historyClearBtn.text = "清空历史"
+        service.lifecycleScope.launch {
+            withContext(Dispatchers.IO) { historyRepository.clearAll() }
+            activeSession = null
+            renderHistoryRows(query = "")
+            statusView.text = "本地 AI 历史已全部清空"
+        }
+    }
+
+    private fun renderHistoryRows(query: String) {
+        val seq = requestSeq
+        service.lifecycleScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                if (query.isBlank()) historyRepository.list().take(40) else historyRepository.search(query, limit = 40)
+            }
+            if (seq != requestSeq || root.visibility != View.VISIBLE) return@launch
+            historyItems.removeAllViews()
+            val textColor = scope.colors.keyTextColor
+            val subColor = scope.colors.commentTextColor
+            val df = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+            if (items.isEmpty()) {
+                val emptyTv = TextView(service).apply {
+                    text = if (query.isBlank()) "本地暂无 AI 历史会话（只有联网/对话成功或失败的非敏感会话才会留存）" else "没有匹配筛选词的历史会话"
+                    setTextColor(subColor)
+                    textSize = 13f
+                    setPadding(service.dp(4), service.dp(16), service.dp(4), service.dp(16))
+                }
+                historyItems.addView(emptyTv)
+                return@launch
+            }
+            items.forEach { s ->
+                val row = LinearLayout(service).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, service.dp(4), 0, service.dp(4))
+                }
+                val main = TextView(service).apply {
+                    val flag = when {
+                        s.lastTruncated -> " · [上次截断]"
+                        s.lastError != null -> " · [有错误状态]"
+                        else -> ""
+                    }
+                    text = "${s.title}\n${s.source.label} · ${s.provider}/${s.model} · ${df.format(java.util.Date(s.updatedAtMs))}$flag\n${AiHistoryPolicy.previewOf(s, 70)}"
+                    textSize = 12f
+                    setTextColor(textColor)
+                    isClickable = true
+                    isFocusable = false
+                    setPadding(service.dp(6), service.dp(4), service.dp(6), service.dp(4))
+                    background = GradientDrawable().apply {
+                        setColor(scope.colors.hilitedCandidateBackColor)
+                        cornerRadius = service.dp(8).toFloat()
+                    }
+                    setOnClickListener { openSessionFromHistory(s.sessionId) }
+                }
+                val del = TextView(service).apply {
+                    text = "删除"
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    isFocusable = false
+                    isClickable = true
+                    setTextColor(textColor)
+                    setPadding(service.dp(6), 0, service.dp(6), 0)
+                    setOnClickListener {
+                        service.lifecycleScope.launch {
+                            withContext(Dispatchers.IO) { historyRepository.delete(s.sessionId) }
+                            if (activeSession?.sessionId == s.sessionId) activeSession = null
+                            renderHistoryRows(query)
+                            statusView.text = "已删除单条历史会话「${s.title.take(20)}」"
+                        }
+                    }
+                }
+                row.addView(main, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(del, LinearLayout.LayoutParams(service.dp(52), service.dp(40)))
+                historyItems.addView(row)
+            }
+        }
+    }
+
+    private fun openSessionFromHistory(sessionId: String) {
+        activeJob?.cancel()
+        ++requestSeq
+        retryLastTurn = null
+        val session = runCatching { historyRepository.get(sessionId) }.getOrNull()
+        if (session == null) {
+            renderHistoryRows("")
+            return
+        }
+        service.lifecycleScope.launch {
+            val loaded = withContext(Dispatchers.IO) { historyRepository.get(sessionId) } ?: session
+            activeSession = loaded
+            actionMode = AiActionMode.ASK
+            hideHistoryList()
+            applyGuard.reset()
+            val priv = InputPrivacyGuard.blockReason(service.currentInputEditorInfo)
+            snapshot = if (priv == null) runCatching { inputTextController.captureSnapshot() }.getOrNull() else null
+            val lastA = loaded.messages.lastOrNull { it.role == "assistant" && it.error == null && it.content.isNotBlank() }
+            if (lastA != null) {
+                lastAssistantText = lastA.content
+                reducer = KimiStreamReducer(AiStreamState.Succeeded(lastA.content, loaded.model, 200, 0L, lastA.finishReason))
+                renderState(reducer.state, null)
+                titleView.text = "历史会话 · 继续追问"
+                statusView.text = "${loaded.source.label} · ${loaded.provider}/${loaded.model} · 可直接「继续展开」，或在输入框输入追问后点「输入框追问」"
+            } else {
+                lastAssistantText = ""
+                reducer = KimiStreamReducer()
+                outputView.text = loaded.lastError ?: "该历史会话暂无成功正文，可直接输入追问"
+                statusView.text = "${loaded.source.label} · ${loaded.provider}/${loaded.model}"
+                continueButton.visibility = View.GONE
+                cancelButton.text = "关闭"
+            }
+            if (loaded.lastTruncated || lastA?.truncated == true) {
+                statusView.text = "上次回答被长度截断，可点「继续」接着写，或输入新问题追问"
+                continueButton.visibility = View.VISIBLE
+            } else {
+                continueButton.visibility = View.GONE
+            }
+            updateButtonsAlpha()
+            scrollToBottom()
+        }
+    }
+
     fun dismissCard() {
         requestSeq++
         activeJob?.cancel()
         activeJob = null
         clearPendingToolPlan()
+        retryLastTurn = null
         toolConfirming = false
         root.visibility = View.GONE
     }
 
     fun onInputContextChanged() {
         inputSessionEpoch++
+        activeSession = null
+        retryLastTurn = null
         if (root.visibility == View.VISIBLE) {
             dismissCard()
         }

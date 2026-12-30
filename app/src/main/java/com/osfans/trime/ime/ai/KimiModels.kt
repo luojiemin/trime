@@ -5,6 +5,7 @@
 
 package com.osfans.trime.ime.ai
 
+import com.osfans.trime.ime.ai.provider.AiChatMessage
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -74,15 +75,18 @@ object KimiSseParser {
         userText: String,
         reasoningEffort: String = "low",
         maxTokens: Int? = null,
+        history: List<AiChatMessage> = emptyList(),
     ): String {
         require(model.isNotBlank()) { "Kimi model must be explicitly specified" }
+        val historyTurns = history.map { turn ->
+            KimiChatMessage(role = if (turn.role == "assistant") "assistant" else "user", content = turn.content)
+        }
         return requestJson.encodeToString(
             KimiChatRequest(
                 model = model.trim(),
-                messages = listOf(
-                    KimiChatMessage(role = "system", content = systemPrompt),
-                    KimiChatMessage(role = "user", content = userText),
-                ),
+                messages = listOf(KimiChatMessage(role = "system", content = systemPrompt)) +
+                    historyTurns +
+                    listOf(KimiChatMessage(role = "user", content = userText)),
                 reasoningEffort = reasoningEffort.ifBlank { "low" },
                 stream = true,
                 maxTokens = maxTokens,

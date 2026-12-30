@@ -9,6 +9,7 @@ import com.osfans.trime.ime.ai.KimiStreamEvent
 import com.osfans.trime.ime.ai.KimiStreamReducer
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
+import kotlinx.serialization.Serializable
 
 enum class AiProviderId(val wire: String, val displayName: String) {
     KIMI("kimi", "Kimi"),
@@ -69,6 +70,16 @@ data class AiImagePart(
     }
 }
 
+@Serializable
+data class AiChatMessage(
+    val role: String,
+    val content: String,
+    val createdAtMs: Long = 0L,
+    val truncated: Boolean = false,
+    val finishReason: String? = null,
+    val error: String? = null,
+)
+
 data class AiChatRequest(
     val model: String,
     val systemPrompt: String,
@@ -77,6 +88,9 @@ data class AiChatRequest(
     val jsonMode: Boolean = false,
     val reasoningEffort: String = "low",
     val maxTokens: Int? = null,
+    val history: List<AiChatMessage> = emptyList(),
+    val thinkingBudget: Int? = null,
+    val deepSeekThinking: Boolean = false,
 )
 
 interface AiChatProvider {

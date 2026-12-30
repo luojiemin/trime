@@ -166,6 +166,7 @@ class KimiChatProviderAdapter(
             userText = request.userText,
             reasoningEffort = request.reasoningEffort,
             maxTokens = request.maxTokens,
+            history = request.history,
         )
     } else {
         multimodal.streamChat(baseUrl, apiKey, request)

@@ -49,6 +49,17 @@ import com.osfans.trime.ime.ai.provider.AiProviders
 import com.osfans.trime.ime.ai.provider.NetworkErrorSupport
 import com.osfans.trime.ime.ai.provider.ProviderEndpointResolver
 import com.osfans.trime.ime.ai.provider.completeText
+import com.osfans.trime.ime.ai.session.AiAnswerLength
+import com.osfans.trime.ime.ai.session.AiChatSession
+import com.osfans.trime.ime.ai.session.AiHistoryPolicy
+import com.osfans.trime.ime.ai.session.AiHistoryPrivacy
+import com.osfans.trime.ime.ai.session.AiHistoryRuntime
+import com.osfans.trime.ime.ai.session.AiSessionResult
+import com.osfans.trime.ime.ai.session.AiSessionRunner
+import com.osfans.trime.ime.ai.session.AiSessionSource
+import com.osfans.trime.ime.ai.session.AiTurnKind
+import com.osfans.trime.ime.ai.session.RunTurnParams
+import com.osfans.trime.ime.ai.session.RunnerEndpoint
 import com.osfans.trime.ime.floating.FloatingImeState
 import com.osfans.trime.ime.floating.PolicyRect
 import kotlinx.coroutines.CancellationException
@@ -58,6 +69,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -87,6 +99,26 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     private var fallbackView: TextView? = null
     private var tabScreenView: TextView? = null
     private var tabTextView: TextView? = null
+    private var tabHistoryView: TextView? = null
+    private var chatContainer: LinearLayout? = null
+    private var historyContainer: LinearLayout? = null
+    private var historySearchEdit: EditText? = null
+    private var historyRowsBox: LinearLayout? = null
+    private var historyClearBtn: TextView? = null
+    private var expandSessionBtn: TextView? = null
+    private var continueTruncBtn: TextView? = null
+    private var snapshotUpdateBtn: TextView? = null
+
+    private val historyRepository by lazy { AiHistoryRuntime.repository(this) }
+    private val sessionRunner by lazy {
+        AiSessionRunner(historyRepository) { id -> providers.getOrPut(id) { AiProviders.create(id) } }
+    }
+    private var activeChatSession: AiChatSession? = null
+    private var lastAnswerTruncated = false
+    private var pendingSnapshotRefresh = false
+    private var historySearchQuery = ""
+    private var historyClearConfirmUntilMs = 0L
+    private var screenTurnSeq = 0L
 
     private var inFlightJob: Job? = null
     private var captureSeq: Long = 0L
@@ -556,6 +588,15 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         fallbackView = null
         tabScreenView = null
         tabTextView = null
+        tabHistoryView = null
+        chatContainer = null
+        historyContainer = null
+        historySearchEdit = null
+        historyRowsBox = null
+        historyClearBtn = null
+        expandSessionBtn = null
+        continueTruncBtn = null
+        snapshotUpdateBtn = null
     }
 
     private fun clearCachedData() {
@@ -575,6 +616,10 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         inFlightJob = null
         promptSession = PromptSessionReducer.closed(promptSession)
         FloatingImeState.setScreenAssistSession(false, false)
+        screenTurnSeq++
+        activeChatSession = null
+        lastAnswerTruncated = false
+        pendingSnapshotRefresh = false
         clearCachedData()
         removePanelView()
         if (discard) writeDiag("cancelled_discarded", reason, 0, 0, null, 0L)
@@ -672,10 +717,15 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     private fun bringPanelUp() {
         panelLp?.let { lp -> panelView?.let { v -> runCatching { windowManager.updateViewLayout(v, lp) } } }
         updatePanelPositionForKeyboard()
-        enterPromptEditing(showKeyboard = true)
+        if (panelMode == ScreenPanelMode.ASK_HISTORY) {
+            focusHistorySearch()
+        } else {
+            enterPromptEditing(showKeyboard = true)
+        }
     }
 
     private fun captureScreenForPanel(forceNewCapture: Boolean) {
+        if (panelMode == ScreenPanelMode.ASK_HISTORY) return
         val now = SystemClock.elapsedRealtime()
         val snap = readActiveAppWindow()
         cachedPkg = snap.pkg
@@ -851,7 +901,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     )
 
     private fun refreshPreviewState() {
-        if (panelView == null) return
+        if (panelView == null || panelMode == ScreenPanelMode.ASK_HISTORY) return
         val now = SystemClock.elapsedRealtime()
         val plan = ScreenSendPlanner.plan(
             mode = panelMode,
@@ -914,8 +964,16 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             gravity = Gravity.CENTER
             setOnClickListener { switchMode(ScreenPanelMode.ASK_TEXT) }
         }
-        tabsBox.addView(tabScreenView, LinearLayout.LayoutParams(dp(64), dp(28)))
-        tabsBox.addView(tabTextView, LinearLayout.LayoutParams(dp(64), dp(28)))
+        tabHistoryView = TextView(this).apply {
+            text = "问历史"
+            textSize = 12f
+            gravity = Gravity.CENTER
+            contentDescription = "screen_assist_tab_history"
+            setOnClickListener { switchMode(ScreenPanelMode.ASK_HISTORY) }
+        }
+        tabsBox.addView(tabScreenView, LinearLayout.LayoutParams(dp(52), dp(28)))
+        tabsBox.addView(tabTextView, LinearLayout.LayoutParams(dp(52), dp(28)))
+        tabsBox.addView(tabHistoryView, LinearLayout.LayoutParams(dp(54), dp(28)))
         header.addView(tabsBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         root.addView(header)
 
@@ -927,6 +985,9 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         statusView = st
         root.addView(st, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(3) })
 
+        val chatBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        chatContainer = chatBox
+
         val thumbRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.START
@@ -936,7 +997,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         }
         thumbView = iv
         thumbRow.addView(iv, LinearLayout.LayoutParams(dp(58), dp(78)).apply { topMargin = dp(4) })
-        root.addView(thumbRow)
+        chatBox.addView(thumbRow)
 
         val qe = EditText(this).apply {
             setText(ScreenSendPlanner.sanitizeDefaultPrompt(AppPrefs.defaultInstance().screenAssist.defaultPrompt.getValue()))
@@ -967,7 +1028,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             setOnClickListener { if (!promptSession.editing) enterPromptEditing(showKeyboard = true) }
         }
         questionEdit = qe
-        root.addView(qe, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        chatBox.addView(qe, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
         val utilRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -999,7 +1060,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             }
         }
         utilRow.addView(saveDef)
-        root.addView(utilRow)
+        chatBox.addView(utilRow)
 
         val btns = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         fun mkBtn(label: String, primary: Boolean, onClick: () -> Unit): Button = Button(this).apply {
@@ -1022,7 +1083,35 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         btns.addView(sendB, LinearLayout.LayoutParams(0, dp(38), 1.2f).apply { rightMargin = dp(6) })
         btns.addView(cancelB, LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(6) })
         btns.addView(copyB, LinearLayout.LayoutParams(0, dp(38), 1f))
-        root.addView(btns, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+        chatBox.addView(btns, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(4) })
+
+        val followRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun mkSmallChip(label: String, desc: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label
+            contentDescription = desc
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(196, 208, 245))
+            setPadding(dp(6), dp(5), dp(6), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(38, 44, 62))
+                cornerRadius = dp(7).toFloat()
+            }
+            setOnClickListener { onClick() }
+        }
+        val expandB = mkSmallChip("继续展开", "screen_assist_expand") { startScreenShortcutTurn(AiTurnKind.EXPAND) }
+        val contB = mkSmallChip("继续", "screen_assist_continue_truncated") { startScreenShortcutTurn(AiTurnKind.CONTINUE_TRUNCATED) }
+        val snapB = mkSmallChip("更新屏幕快照", "screen_assist_update_snapshot") { requestExplicitSnapshotUpdate() }
+        expandSessionBtn = expandB
+        continueTruncBtn = contB.apply { visibility = View.GONE }
+        snapshotUpdateBtn = snapB
+        followRow.addView(expandB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) })
+        followRow.addView(contB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) })
+        followRow.addView(snapB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        chatBox.addView(followRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
         val rv = TextView(this).apply {
             textSize = 13f
@@ -1031,7 +1120,9 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             visibility = View.GONE
         }
         resultView = rv
-        root.addView(rv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        chatBox.addView(rv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        root.addView(chatBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        buildHistoryContainerInto(root)
 
         val scroller = ScrollView(this).apply {
             addView(root)
@@ -1072,11 +1163,104 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             promptSession = PromptSessionReducer.open(promptSession)
             FloatingImeState.setScreenAssistSession(true, true)
             updateTabStyles()
+            updateChatHistoryVisibility()
             updatePanelPositionForKeyboard()
-            mainHandler.post { enterPromptEditing(showKeyboard = true) }
-            mainHandler.postDelayed(Runnable { if (panelView != null) updatePanelPositionForKeyboard() }, 500L)
-            mainHandler.postDelayed(Runnable { if (panelView != null) updatePanelPositionForKeyboard() }, 1200L)
+            if (panelMode == ScreenPanelMode.ASK_HISTORY) {
+                exitPromptEditing(hideKeyboard = true, reason = "open_history")
+                renderHistoryRows()
+            } else {
+                mainHandler.post { enterPromptEditing(showKeyboard = true) }
+                mainHandler.postDelayed(Runnable { if (panelView != null) updatePanelPositionForKeyboard() }, 500L)
+                mainHandler.postDelayed(Runnable { if (panelView != null) updatePanelPositionForKeyboard() }, 1200L)
+            }
         }
+    }
+
+    private fun buildHistoryContainerInto(root: LinearLayout) {
+        val hc = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+        }
+        historyContainer = hc
+        val search = EditText(this).apply {
+            hint = "搜索历史（标题/内容）"
+            contentDescription = "screen_assist_history_search"
+            textSize = 12f
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            imeOptions = ScreenAssistWindowPolicy.promptImeOptions()
+            setTextColor(Color.rgb(20, 24, 33))
+            setHintTextColor(Color.rgb(90, 98, 112))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(244, 246, 250))
+                cornerRadius = dp(8).toFloat()
+            }
+            setPadding(dp(9), dp(6), dp(9), dp(6))
+            setOnTouchListener { _, ev ->
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) focusHistorySearch()
+                false
+            }
+            addTextChangedListener(
+                object : android.text.TextWatcher {
+                    override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                    override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                        historySearchQuery = s?.toString().orEmpty()
+                        if (panelMode == ScreenPanelMode.ASK_HISTORY) renderHistoryRows()
+                    }
+
+                    override fun afterTextChanged(s: android.text.Editable?) = Unit
+                },
+            )
+        }
+        historySearchEdit = search
+        hc.addView(search, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun smallAction(label: String, desc: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label
+            contentDescription = desc
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(196, 208, 245))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(38, 44, 62))
+                cornerRadius = dp(7).toFloat()
+            }
+            setOnClickListener { onClick() }
+        }
+        val clearB = smallAction("清空历史", "screen_assist_history_clear") { onScreenHistoryClearClicked() }
+        val refreshB = smallAction("刷新", "screen_assist_history_refresh") { renderHistoryRows() }
+        val backB = smallAction("返回对话", "screen_assist_history_back") { leaveHistoryTab(true) }
+        historyClearBtn = clearB
+        bar.addView(clearB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) })
+        bar.addView(refreshB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) })
+        bar.addView(backB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        hc.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+
+        val rowsBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        historyRowsBox = rowsBox
+        hc.addView(rowsBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        root.addView(hc, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    }
+
+    private fun updateChatHistoryVisibility() {
+        val isHistory = panelMode == ScreenPanelMode.ASK_HISTORY
+        chatContainer?.visibility = if (isHistory) View.GONE else View.VISIBLE
+        historyContainer?.visibility = if (isHistory) View.VISIBLE else View.GONE
+    }
+
+    private fun focusHistorySearch() {
+        val v = panelView ?: return
+        val lp = panelLp ?: (v.layoutParams as? WindowManager.LayoutParams) ?: return
+        lp.flags = ScreenAssistWindowPolicy.editingFlags(panelBaseFlags)
+        runCatching { windowManager.updateViewLayout(v, lp) }
+        val se = historySearchEdit ?: return
+        se.requestFocus()
+        inputMethodManager.showSoftInput(se, InputMethodManager.SHOW_IMPLICIT)
     }
 
     private fun panelSafeTopPx(view: View): Int {
@@ -1369,6 +1553,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         }
         styleTab(tabScreenView, panelMode == ScreenPanelMode.ASK_SCREEN)
         styleTab(tabTextView, panelMode == ScreenPanelMode.ASK_TEXT)
+        styleTab(tabHistoryView, panelMode == ScreenPanelMode.ASK_HISTORY)
     }
 
     private fun switchMode(newMode: ScreenPanelMode) {
@@ -1377,8 +1562,19 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         forceTextFromScreenFlag = false
         inFlightJob?.cancel()
         inFlightJob = null
+        screenTurnSeq++
         promptSession = promptSession.copy(requestInFlight = false)
         updateTabStyles()
+        updateChatHistoryVisibility()
+        if (newMode == ScreenPanelMode.ASK_HISTORY) {
+            exitPromptEditing(hideKeyboard = true, reason = "open_history_tab")
+            renderHistoryRows()
+            return
+        }
+        activeChatSession = null
+        lastAnswerTruncated = false
+        pendingSnapshotRefresh = false
+        continueTruncBtn?.visibility = View.GONE
         if (newMode == ScreenPanelMode.ASK_SCREEN && cachedJpegBytes == null && cachedScreenshotError == null && !cachedHasSecureFlag) {
             captureScreenForPanel(forceNewCapture = false)
         } else {
@@ -1386,7 +1582,17 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun leaveHistoryTab(keepSession: Boolean) {
+        panelMode = ScreenPanelMode.ASK_TEXT
+        forceTextFromScreenFlag = false
+        updateTabStyles()
+        updateChatHistoryVisibility()
+        if (!keepSession) activeChatSession = null
+        refreshPreviewState()
+    }
+
     private fun applyPlanToPanel(plan: ScreenSendPlan, overrideMsg: String? = null) {
+        if (panelMode == ScreenPanelMode.ASK_HISTORY) return
         val isTextMode = panelMode == ScreenPanelMode.ASK_TEXT
         thumbView?.let { tv ->
             if (!isTextMode && cachedThumb != null && plan.kind == ScreenSendKind.IMAGE_WITH_CONTEXT) {
@@ -1425,7 +1631,47 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun confirmSendToAi(forceTextFromScreen: Boolean) {
+        executeScreenSessionTurn(
+            question = questionEdit?.text?.toString().orEmpty(),
+            forcedKind = null,
+            forceTextFromScreen = forceTextFromScreen,
+        )
+    }
+
+    private fun startScreenShortcutTurn(kind: AiTurnKind) {
+        executeScreenSessionTurn(
+            question = "",
+            forcedKind = kind,
+            forceTextFromScreen = false,
+        )
+    }
+
+    private fun requestExplicitSnapshotUpdate() {
+        if (panelMode == ScreenPanelMode.ASK_HISTORY) return
+        pendingSnapshotRefresh = true
+        val savedResult = lastResultText
+        statusView?.text = "正在本地采集新屏幕快照预览…（点「发送」后才上传新图）"
+        captureScreenForPanel(forceNewCapture = true)
+        lastResultText = savedResult
+        mainHandler.postDelayed(
+            Runnable {
+                if (panelView != null && pendingSnapshotRefresh) {
+                    statusView?.text = "新屏幕快照本地预览就绪，输入问题后点「发送」将携带新快照"
+                    statusView?.setTextColor(Color.rgb(186, 193, 205))
+                }
+            },
+            1_000L,
+        )
+    }
+
+    private fun executeScreenSessionTurn(
+        question: String,
+        forcedKind: AiTurnKind?,
+        forceTextFromScreen: Boolean,
+    ) {
         if (inFlightJob?.isActive == true) return
+        if (panelMode == ScreenPanelMode.ASK_HISTORY) return
+
         val liveSnap = readActiveAppWindow()
         val hasImage = hasCachedImage()
         val now = SystemClock.elapsedRealtime()
@@ -1436,8 +1682,25 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             secureFlag = cachedHasSecureFlag || cachedScreenshotError == ERROR_TAKE_SCREENSHOT_SECURE_WINDOW,
             screenshotErr = cachedScreenshotError,
         )
+
+        val textGate = ScreenSafetyGate.decide(
+            ctx = gateCtx.copy(screenshotErrorCode = null),
+            nowMs = now,
+            lastCaptureAtMs = 0L,
+            cooldownUntilMs = 0L,
+            minIntervalMs = 1_000L,
+        )
+        val baseSession = activeChatSession?.takeIf { it.messages.isNotEmpty() }
+        val kind = forcedKind ?: when {
+            pendingSnapshotRefresh && baseSession != null -> AiTurnKind.UPDATE_SNAPSHOT
+            baseSession != null && !forceTextFromScreen -> AiTurnKind.FOLLOW_UP
+            else -> AiTurnKind.NEW_TOPIC
+        }
+        val isTextOnlyTurn = kind in setOf(AiTurnKind.FOLLOW_UP, AiTurnKind.EXPAND, AiTurnKind.CONTINUE_TRUNCATED) ||
+            (kind == AiTurnKind.NEW_TOPIC && (panelMode == ScreenPanelMode.ASK_TEXT || forceTextFromScreen))
+
         val plan = ScreenSendPlanner.plan(
-            mode = panelMode,
+            mode = if (panelMode == ScreenPanelMode.ASK_HISTORY) ScreenPanelMode.ASK_TEXT else panelMode,
             hasImage = hasImage,
             hasSafeSummary = cachedSummary.isNotBlank(),
             imageContext = gateCtx,
@@ -1446,110 +1709,321 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             cooldownUntilMs = cooldownUntilMs,
             forceTextFromScreen = forceTextFromScreen,
         )
-        if (!plan.allowed) {
-            val msg = conciseMessageFor(plan.code, plan.message)
-            statusView?.text = msg
-            statusView?.setTextColor(Color.rgb(255, 145, 135))
-            writeDiag("network_blocked", plan.code, 0, 0, null, 0L, plan.kind)
+        val networkAllowed: Boolean
+        val planKind: ScreenSendKind
+        if (isTextOnlyTurn) {
+            if (!textGate.allowed) {
+                val msg = conciseMessageFor(textGate.code, textGate.message)
+                statusView?.text = msg
+                statusView?.setTextColor(Color.rgb(255, 145, 135))
+                writeDiag("network_blocked", textGate.code, 0, 0, null, 0L, ScreenSendKind.TEXT_ONLY_USER)
+                return
+            }
+            networkAllowed = true
+            planKind = ScreenSendKind.TEXT_ONLY_USER
+        } else {
+            if (!plan.allowed) {
+                val msg = conciseMessageFor(plan.code, plan.message)
+                statusView?.text = msg
+                statusView?.setTextColor(Color.rgb(255, 145, 135))
+                writeDiag("network_blocked", plan.code, 0, 0, null, 0L, plan.kind)
+                return
+            }
+            networkAllowed = plan.allowed
+            planKind = plan.kind
+        }
+
+        if (kind == AiTurnKind.NEW_TOPIC && question.trim().isBlank()) {
+            statusView?.text = "请先输入问题内容"
             return
         }
 
         val prefs = AppPrefs.defaultInstance().screenAssist
-        val providerId = AiProviderId.fromWire(prefs.provider.getValue())
-        val ep = ProviderEndpointResolver.resolve(this, providerId, vision = plan.kind == ScreenSendKind.IMAGE_WITH_CONTEXT)
+        val providerId = baseSession?.let { AiProviderId.fromWire(it.provider) } ?: AiProviderId.fromWire(prefs.provider.getValue())
+        val planAttachImage = when (kind) {
+            AiTurnKind.NEW_TOPIC -> !isTextOnlyTurn && plan.attachImage && hasImage
+            AiTurnKind.UPDATE_SNAPSHOT -> plan.attachImage && hasImage
+            else -> false
+        }
+        val ep = ProviderEndpointResolver.resolve(this, providerId, vision = planAttachImage)
         val apiKey = ep.apiKey
         if (apiKey.isNullOrBlank()) {
             statusView?.text = "未配置 ${providerId.displayName} API Key"
             statusView?.setTextColor(Color.rgb(255, 195, 100))
-            writeDiag("network_blocked", "missing_api_key", 0, 0, null, 0L, plan.kind)
+            writeDiag("network_blocked", "missing_api_key", 0, 0, null, 0L, planKind)
             return
         }
 
-        val imageBytes = if (plan.attachImage) cachedJpegBytes else null
-        val charCount = if (plan.includeSummaryInPrompt) cachedSummary.length else questionEdit?.text?.length ?: 0
-        val userText = ScreenSendPlanner.userPromptFor(
-            plan.kind,
-            if (plan.includeSummaryInPrompt) cachedSummary else "",
-            questionEdit?.text?.toString().orEmpty(),
-        )
-        val images = if (imageBytes != null) {
-            listOf(AiImagePart("image/jpeg", Base64.encodeToString(imageBytes, Base64.NO_WRAP)))
+        val q = question.trim().ifBlank { ScreenSendPlanner.DEFAULT_PROMPT }.take(500)
+        val source = baseSession?.source ?: (if (planAttachImage) AiSessionSource.SCREEN_IMAGE else AiSessionSource.SCREEN_TEXT)
+        val attachImg: AiImagePart? = if (planAttachImage && cachedJpegBytes != null) {
+            AiImagePart("image/jpeg", Base64.encodeToString(cachedJpegBytes, Base64.NO_WRAP))
         } else {
-            emptyList()
+            null
         }
+        val hasSummaryContext = source == AiSessionSource.SCREEN_IMAGE || plan.includeSummaryInPrompt || kind == AiTurnKind.UPDATE_SNAPSHOT
+        val modelUserText = when (kind) {
+            AiTurnKind.FOLLOW_UP -> q
+
+            AiTurnKind.EXPAND, AiTurnKind.CONTINUE_TRUNCATED -> q
+
+            else -> if (hasSummaryContext) {
+                ScreenPromptBuilder.buildUserPayload(cachedSummary, q)
+            } else {
+                ScreenSendPlanner.userPromptFor(ScreenSendKind.TEXT_ONLY_USER, "", q)
+            }
+        }
+        val storeUserText = when (kind) {
+            AiTurnKind.FOLLOW_UP -> q
+            else -> if (hasSummaryContext) ScreenPromptBuilder.buildUserPayload(cachedSummary, q) else q
+        }
+        val basePromptKind = if (hasSummaryContext || source == AiSessionSource.SCREEN_IMAGE) {
+            ScreenSendKind.TEXT_ONLY_SCREEN_SUMMARY
+        } else {
+            ScreenSendKind.TEXT_ONLY_USER
+        }
+        val persistAllowed = networkAllowed && AiHistoryPrivacy.canStoreScreenSession(gateCtx, networkAllowed, textGate.allowed)
+        val sentImageBytes = if (attachImg != null) cachedJpegBytes?.size ?: 0 else 0
+        val charCount = if (hasSummaryContext) cachedSummary.length else q.length
+        val newSessionId = if (kind == AiTurnKind.NEW_TOPIC || baseSession == null) {
+            AiHistoryRuntime.newSessionId()
+        } else {
+            baseSession.sessionId
+        }
+        val length = AiAnswerLength.fromWire(AppPrefs.defaultInstance().kimi.answerLength.getValue())
+        val deep = AppPrefs.defaultInstance().kimi.deepMode.getValue()
 
         lastNetworkSendAtMs = now
+        pendingSnapshotRefresh = false
         sendButton?.isEnabled = false
         sendButton?.alpha = 0.4f
         fallbackView?.isEnabled = false
-        statusView?.text = "发送中…"
+        statusView?.text = "发送中…" + (if (deep) "（${com.osfans.trime.ime.ai.session.AiOutputPolicy.DEEP_MODE_STATUS_NOTE}）" else "")
         statusView?.setTextColor(Color.rgb(255, 220, 130))
-        writeDiag("sending", "in_flight", charCount, imageBytes?.size ?: 0, null, 0L, plan.kind)
+        writeDiag("sending", "in_flight", charCount, sentImageBytes, null, 0L, planKind)
         exitPromptEditing(hideKeyboard = true, reason = "send_start")
         promptSession = PromptSessionReducer.requestStarted(promptSession)
         scheduleBubbleIdleCollapse()
 
-        val provider: AiChatProvider = providers.getOrPut(providerId) { AiProviders.create(providerId) }
+        val turnTag = ++screenTurnSeq
         inFlightJob = serviceScope.launch {
-            val startedAt = SystemClock.elapsedRealtime()
             try {
-                val res = provider.completeText(
-                    baseUrl = ep.baseUrl,
-                    apiKey = apiKey,
-                    request = AiChatRequest(
-                        model = ep.model,
-                        systemPrompt = ScreenSendPlanner.systemPromptFor(plan.kind),
-                        userText = userText,
-                        images = images,
-                        reasoningEffort = "low",
+                val result = sessionRunner.runTurn(
+                    RunTurnParams(
+                        sessionId = newSessionId,
+                        source = source,
+                        existingSession = baseSession,
+                        userText = modelUserText,
+                        storeUserText = storeUserText,
+                        kind = kind,
+                        provider = providerId,
+                        endpoint = RunnerEndpoint(ep.baseUrl, apiKey, ep.model),
+                        baseSystemPrompt = ScreenSendPlanner.systemPromptFor(basePromptKind),
+                        length = length,
+                        deepMode = deep,
+                        image = attachImg,
+                        allowNetwork = networkAllowed,
+                        allowPersist = persistAllowed,
+                        isStale = { turnTag != screenTurnSeq || panelView == null },
+                        onPartial = { partial ->
+                            withContext(Dispatchers.Main.immediate) {
+                                if (turnTag == screenTurnSeq && panelView != null) {
+                                    resultView?.text = if (kind == AiTurnKind.CONTINUE_TRUNCATED) lastResultText + partial else partial
+                                    resultView?.visibility = View.VISIBLE
+                                    statusView?.text = "流式接收中 · 已收 ${partial.length} 字"
+                                    updatePanelPositionForKeyboard()
+                                }
+                            }
+                        },
                     ),
                 )
+                if (turnTag != screenTurnSeq || panelView == null) return@launch
                 fallbackView?.isEnabled = true
-                when (res) {
-                    is AiCallResult.Success -> {
-                        lastResultText = res.text
-                        statusView?.text = if (res.isTruncated) "已完成（输出达上限被截断：${res.finishReason}）" else "已完成"
-                        statusView?.setTextColor(if (res.isTruncated) Color.rgb(255, 200, 110) else Color.rgb(123, 227, 168))
-                        resultView?.text = res.text
+                when (result) {
+                    is AiSessionResult.Ok -> {
+                        activeChatSession = result.session
+                        lastAnswerTruncated = result.isTruncated
+                        lastResultText = result.answerText
+                        statusView?.text = if (result.isTruncated) {
+                            "回答被长度截断（${result.finishReason}），请点下方「继续」接着生成"
+                        } else {
+                            "已完成"
+                        }
+                        statusView?.setTextColor(if (result.isTruncated) Color.rgb(255, 200, 110) else Color.rgb(123, 227, 168))
+                        resultView?.text = result.answerText
                         resultView?.visibility = View.VISIBLE
                         copyButton?.isEnabled = true
                         copyButton?.alpha = 1f
-                        writeDiag(if (res.isTruncated) "success_truncated" else "success", res.finishReason ?: "ok", charCount, imageBytes?.size ?: 0, res.httpStatus, res.elapsedMs, plan.kind)
+                        writeDiag(if (result.isTruncated) "success_truncated" else "success", result.finishReason ?: "ok", charCount, sentImageBytes, result.httpStatus, result.elapsedMs, planKind)
                         onPromptRequestSettled()
                     }
 
-                    is AiCallResult.Failure -> {
-                        val friendly = NetworkErrorSupport.userFacingMessage(res.errorType, res.message, isVpnActive())
-                        val isNet = NetworkErrorSupport.isNetworkOrDnsError(res.errorType, res.message)
-                        statusView?.text = if (isNet) "网络/DNS连接失败，请重试" else "调用失败"
+                    is AiSessionResult.Failed -> {
+                        if (result.session != null) activeChatSession = result.session
+                        lastAnswerTruncated = false
+                        val friendly = if (result.errorType == "length_empty") {
+                            "回答被长度截断（本轮正文为空，可能被思考预算耗尽），可点「发送」重试或换更详细档"
+                        } else {
+                            NetworkErrorSupport.userFacingMessage(result.errorType, result.message, isVpnActive())
+                        }
+                        val isNet = NetworkErrorSupport.isNetworkOrDnsError(result.errorType, result.message)
+                        statusView?.text = if (result.errorType == "length_empty") {
+                            friendly
+                        } else if (isNet) {
+                            "网络/DNS连接失败，请重试（点「发送」重试）"
+                        } else {
+                            "调用失败：${friendly.take(40)}（可点发送重试）"
+                        }
                         statusView?.setTextColor(Color.rgb(255, 145, 135))
                         lastResultText = friendly
                         resultView?.text = friendly
                         resultView?.visibility = View.VISIBLE
-                        sendButton?.isEnabled = true
-                        sendButton?.alpha = 1f
-                        writeDiag("error", res.errorType, charCount, imageBytes?.size ?: 0, res.httpStatus, SystemClock.elapsedRealtime() - startedAt, plan.kind)
+                        writeDiag("error", result.errorType, charCount, sentImageBytes, result.httpStatus, 0L, planKind)
                         onPromptRequestSettled()
                     }
+
+                    is AiSessionResult.Blocked -> {
+                        statusView?.text = result.message
+                        statusView?.setTextColor(Color.rgb(255, 145, 135))
+                        onPromptRequestSettled()
+                    }
+
+                    is AiSessionResult.Stale -> Unit
                 }
             } catch (e: CancellationException) {
-                writeDiag("cancelled_discarded", "job_cancelled", 0, 0, null, 0L, plan.kind)
+                writeDiag("cancelled_discarded", "job_cancelled", 0, 0, null, 0L, planKind)
                 throw e
             } catch (e: Exception) {
                 fallbackView?.isEnabled = true
                 sendButton?.isEnabled = true
                 sendButton?.alpha = 1f
-                statusView?.text = "网络异常，请重试"
+                statusView?.text = "网络异常，请重试（可点发送重试）"
                 statusView?.setTextColor(Color.rgb(255, 145, 135))
-                writeDiag("error", e.javaClass.simpleName, charCount, imageBytes?.size ?: 0, null, SystemClock.elapsedRealtime() - startedAt, plan.kind)
+                writeDiag("error", e.javaClass.simpleName, charCount, sentImageBytes, null, 0L, planKind)
                 onPromptRequestSettled()
             }
+        }
+    }
+
+    private fun renderHistoryRows() {
+        val rows = historyRowsBox ?: return
+        serviceScope.launch {
+            val items = withContext(Dispatchers.IO) {
+                val repo = historyRepository
+                (if (historySearchQuery.isBlank()) repo.list() else repo.search(historySearchQuery, limit = 60)).take(25)
+            }
+            if (panelView == null || panelMode != ScreenPanelMode.ASK_HISTORY) return@launch
+            rows.removeAllViews()
+            val df = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
+            statusView?.text = if (items.isEmpty()) {
+                "暂无匹配的历史会话（仅本地留存非敏感文字，默认保留30天）"
+            } else {
+                "共显示 ${items.size} 条本地会话 · 点条目打开继续追问，右侧「删除」删单条"
+            }
+            statusView?.setTextColor(Color.rgb(186, 193, 205))
+            if (items.isEmpty()) return@launch
+            items.forEach { s ->
+                val row = LinearLayout(this@ScreenAssistAccessibilityService).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(3), 0, dp(3))
+                }
+                val flag = when {
+                    s.lastTruncated -> " · 截断"
+                    s.lastError != null -> " · 有错误"
+                    else -> ""
+                }
+                val main = TextView(this@ScreenAssistAccessibilityService).apply {
+                    text = "${s.title}\n${s.source.label} · ${s.provider}/${s.model} · ${df.format(java.util.Date(s.updatedAtMs))}$flag\n${AiHistoryPolicy.previewOf(s, 60)}"
+                    textSize = 12f
+                    setTextColor(Color.rgb(238, 240, 245))
+                    setLineSpacing(0f, 1.1f)
+                    setPadding(dp(8), dp(5), dp(8), dp(5))
+                    isClickable = true
+                    background = GradientDrawable().apply {
+                        setColor(Color.rgb(38, 42, 52))
+                        cornerRadius = dp(8).toFloat()
+                    }
+                    setOnClickListener { openHistorySession(s.sessionId) }
+                }
+                val del = TextView(this@ScreenAssistAccessibilityService).apply {
+                    text = "删除"
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.rgb(255, 165, 155))
+                    isClickable = true
+                    setOnClickListener {
+                        serviceScope.launch {
+                            withContext(Dispatchers.IO) { historyRepository.delete(s.sessionId) }
+                            if (activeChatSession?.sessionId == s.sessionId) {
+                                activeChatSession = null
+                                lastAnswerTruncated = false
+                            }
+                            if (panelMode == ScreenPanelMode.ASK_HISTORY) renderHistoryRows()
+                        }
+                    }
+                }
+                row.addView(main, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                row.addView(del, LinearLayout.LayoutParams(dp(48), dp(40)))
+                rows.addView(row)
+            }
+        }
+    }
+
+    private fun onScreenHistoryClearClicked() {
+        val now = SystemClock.elapsedRealtime()
+        val btn = historyClearBtn ?: return
+        if (now > historyClearConfirmUntilMs) {
+            historyClearConfirmUntilMs = now + 4_000L
+            btn.text = "确认清空？再点一次"
+            btn.setTextColor(Color.rgb(255, 145, 135))
+            statusView?.text = "4 秒内再次点击确认清空全部本地 AI 历史（不影响其他数据）"
+            return
+        }
+        historyClearConfirmUntilMs = 0L
+        btn.text = "清空历史"
+        btn.setTextColor(Color.rgb(196, 208, 245))
+        serviceScope.launch {
+            withContext(Dispatchers.IO) { historyRepository.clearAll() }
+            activeChatSession = null
+            lastAnswerTruncated = false
+            if (panelMode == ScreenPanelMode.ASK_HISTORY) renderHistoryRows()
+        }
+    }
+
+    private fun openHistorySession(sessionId: String) {
+        serviceScope.launch {
+            val session = withContext(Dispatchers.IO) { historyRepository.get(sessionId) } ?: return@launch
+            inFlightJob?.cancel()
+            inFlightJob = null
+            promptSession = promptSession.copy(requestInFlight = false)
+            activeChatSession = session
+            panelMode = ScreenPanelMode.ASK_TEXT
+            forceTextFromScreenFlag = false
+            updateTabStyles()
+            updateChatHistoryVisibility()
+            questionEdit?.setText("")
+            questionEdit?.hint = "输入对该会话的追问（默认仅发文字）"
+            val lastA = session.messages.lastOrNull { it.role == "assistant" && it.error == null && it.content.isNotBlank() }
+            val textToShow = lastA?.content ?: session.lastError.orEmpty()
+            lastResultText = textToShow
+            resultView?.text = textToShow
+            resultView?.visibility = if (textToShow.isBlank()) View.GONE else View.VISIBLE
+            lastAnswerTruncated = session.lastTruncated || lastA?.truncated == true
+            continueTruncBtn?.visibility = if (lastAnswerTruncated) View.VISIBLE else View.GONE
+            statusView?.text = "已打开「${session.title}」（${session.source.label} · ${session.provider}/${session.model} · ${session.messages.size}条）· 点提示词输入追问或点「继续展开」"
+            statusView?.setTextColor(Color.rgb(186, 193, 205))
+            copyButton?.isEnabled = lastResultText.isNotBlank()
+            copyButton?.alpha = if (copyButton?.isEnabled == true) 1f else 0.4f
+            exitPromptEditing(hideKeyboard = true, reason = "history_session_open")
+            updatePanelPositionForKeyboard()
         }
     }
 
     private fun onPromptRequestSettled() {
         promptSession = PromptSessionReducer.requestFinished(promptSession)
         val allowSend = currentPlan?.allowed != false
+        continueTruncBtn?.visibility = if (lastAnswerTruncated) View.VISIBLE else View.GONE
         sendButton?.isEnabled = allowSend
         sendButton?.alpha = if (allowSend) 1f else 0.4f
         updatePanelPositionForKeyboard()

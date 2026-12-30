@@ -8,6 +8,7 @@ package com.osfans.trime.screenassist
 enum class ScreenPanelMode(val label: String) {
     ASK_SCREEN("问屏幕"),
     ASK_TEXT("问文字"),
+    ASK_HISTORY("问历史"),
 }
 
 enum class ScreenSendKind {
@@ -49,6 +50,9 @@ object ScreenSendPlanner {
         cooldownUntilMs: Long = 0L,
         forceTextFromScreen: Boolean = false,
     ): ScreenSendPlan {
+        if (mode == ScreenPanelMode.ASK_HISTORY) {
+            return ScreenSendPlan(false, ScreenSendKind.TEXT_ONLY_USER, "history_tab", "问历史模式仅浏览/追问已选会话，不发起屏幕预览发送")
+        }
         if (mode == ScreenPanelMode.ASK_TEXT) {
             // Owner policy #2: block everything (including ASK_TEXT) inside default or custom blacklisted apps or revoked accessibility.
             val netCheck = ScreenSafetyGate.decide(

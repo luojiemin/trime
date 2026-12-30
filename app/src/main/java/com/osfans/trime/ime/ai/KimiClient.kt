@@ -5,6 +5,7 @@
 
 package com.osfans.trime.ime.ai
 
+import com.osfans.trime.ime.ai.provider.AiChatMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -34,6 +35,7 @@ class KimiClient(
         userText: String,
         reasoningEffort: String = "low",
         maxTokens: Int? = null,
+        history: List<AiChatMessage> = emptyList(),
     ): Flow<KimiStreamEvent> = flow {
         if (apiKey.isBlank() || model.isBlank()) {
             emit(KimiStreamEvent.Failure(null, "config_missing", "API Key 或 model 未配置"))
@@ -46,6 +48,7 @@ class KimiClient(
                 userText = userText,
                 reasoningEffort = reasoningEffort,
                 maxTokens = maxTokens,
+                history = history,
             )
         } catch (e: Exception) {
             emit(KimiStreamEvent.Failure(null, "invalid_request", sanitize(e.message, apiKey)))

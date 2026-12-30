@@ -48,15 +48,19 @@ object OpenAiChatBodyBuilder {
             JsonArray(parts)
         }
         val userMsg = JsonObject(mapOf("role" to JsonPrimitive("user"), "content" to userContent))
+        val historyMsgs = request.history.map { turn ->
+            val role = if (turn.role == "assistant") "assistant" else "user"
+            JsonObject(mapOf("role" to JsonPrimitive(role), "content" to JsonPrimitive(turn.content)))
+        }
         val root = mutableMapOf<String, JsonElement>(
             "model" to JsonPrimitive(request.model.trim()),
-            "messages" to JsonArray(listOf(systemMsg, userMsg)),
+            "messages" to JsonArray(listOf(systemMsg) + historyMsgs + listOf(userMsg)),
             "stream" to JsonPrimitive(stream),
         )
         if (provider == AiProviderId.KIMI) {
             root["reasoning_effort"] = JsonPrimitive(request.reasoningEffort.ifBlank { "low" })
         } else {
-            root["thinking"] = JsonObject(mapOf("type" to JsonPrimitive("disabled")))
+            root["thinking"] = JsonObject(mapOf("type" to JsonPrimitive(if (request.deepSeekThinking) "enabled" else "disabled")))
         }
         request.maxTokens?.let { root["max_tokens"] = JsonPrimitive(it) }
         return JsonObject(root).toString()
@@ -84,13 +88,24 @@ object GeminiBodyBuilder {
                 ),
             )
         }
-        root["contents"] = JsonArray(
-            listOf(JsonObject(mapOf("role" to JsonPrimitive("user"), "parts" to JsonArray(parts)))),
-        )
-        if (request.jsonMode || request.maxTokens != null) {
+        val historyContents = request.history.map { turn ->
+            val role = if (turn.role == "assistant") "model" else "user"
+            JsonObject(
+                mapOf(
+                    "role" to JsonPrimitive(role),
+                    "parts" to JsonArray(listOf(JsonObject(mapOf("text" to JsonPrimitive(turn.content))))),
+                ),
+            )
+        }
+        val currentUser = JsonObject(mapOf("role" to JsonPrimitive("user"), "parts" to JsonArray(parts)))
+        root["contents"] = JsonArray(historyContents + listOf(currentUser))
+        if (request.jsonMode || request.maxTokens != null || request.thinkingBudget != null) {
             val gc = mutableMapOf<String, JsonElement>()
             if (request.jsonMode) gc["responseMimeType"] = JsonPrimitive("application/json")
             request.maxTokens?.let { gc["maxOutputTokens"] = JsonPrimitive(it) }
+            request.thinkingBudget?.let { budget ->
+                gc["thinkingConfig"] = JsonObject(mapOf("thinkingBudget" to JsonPrimitive(budget)))
+            }
             root["generationConfig"] = JsonObject(gc)
         }
         return JsonObject(root).toString()

@@ -487,7 +487,14 @@ class AppPrefs(
             const val GEMINI_MODEL = "gemini_model"
             const val WENYAN_AI_ENABLED = "wenyan_ai_enabled"
             const val WENYAN_AI_PROVIDER = "wenyan_ai_provider"
+            const val ANSWER_LENGTH = "ai_answer_length"
+            const val DEEP_MODE = "ai_deep_mode"
+            const val HISTORY_RETENTION = "ai_history_retention"
         }
+
+        val answerLength = string(ANSWER_LENGTH, "standard")
+        val deepMode = bool(DEEP_MODE, false)
+        val historyRetention = string(HISTORY_RETENTION, "30")
 
         val baseUrl = string(BASE_URL, KimiConfig.DEFAULT_BASE_URL)
         val model = string(MODEL, KimiConfig.DEFAULT_MODEL)
