@@ -6,12 +6,14 @@
 package com.osfans.trime.ime.voice
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
+import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.inputmethod.InputConnection
@@ -37,6 +39,7 @@ import com.osfans.trime.ui.voice.VoicePermissionActivity
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import timber.log.Timber
 
 /**
  * Push-to-talk directly on the space key: never attaches a separate voice page or switches keyboard mode.
@@ -65,6 +68,8 @@ class SpaceHoldVoiceController(
     private var lastFinalText: String = ""
     private var cleanupJob: Job? = null
     private var permissionInFlight = false
+    private var sysCandidates: List<ComponentName> = emptyList()
+    private var sysCandidateIndex: Int = 0
 
     private var capturedIc: InputConnection? = null
     private var capturedFieldId: Int? = null
@@ -302,7 +307,21 @@ class SpaceHoldVoiceController(
 
         keyboardStatus("正在聆听（${languageLabel(currentSpec().mode)}）· 松开空格上屏，滑出或 Back 取消")
         setOverlay("松开上屏")
+        sysCandidates = resolveSystemCandidates()
+        sysCandidateIndex = 0
         startSystemRecognizer(token, currentSpec())
+    }
+
+    private fun resolveSystemCandidates(): List<ComponentName> {
+        val list = service.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+        return list.mapNotNull { ri ->
+            val si = ri.serviceInfo ?: return@mapNotNull null
+            if (!si.enabled || !si.applicationInfo.enabled) return@mapNotNull null
+            ComponentName(si.packageName, si.name)
+        }
+            .filter { it.packageName.isNotBlank() && it.className.isNotBlank() }
+            .distinct()
+            .sortedWith(compareBy({ it.packageName }, { it.className }))
     }
 
     private fun isLocalEngine(): Boolean = prefs.engine.getValue() == AppPrefs.Voice.ENGINE_SHERPA
@@ -348,17 +367,25 @@ class SpaceHoldVoiceController(
     private fun SpaceHoldState.micOrLoadingLabelActive(): Boolean = phase == HoldPhase.RECORDING
 
     private fun startSystemRecognizer(myToken: Long, spec: VoiceRecognitionSpec) {
+        val idx = sysCandidateIndex
+        val comp = sysCandidates.getOrNull(idx)
         try {
             recognizer?.cancel()
             recognizer?.destroy()
         } catch (_: Exception) {
         }
-        val r = SpeechRecognizer.createSpeechRecognizer(service)
+        if (comp != null) {
+            Timber.tag("SpaceHoldVoice").d("Trying system recognizer candidate index=%d pkg=%s", idx, comp.packageName)
+        }
+        val r = if (comp != null) SpeechRecognizer.createSpeechRecognizer(service, comp) else SpeechRecognizer.createSpeechRecognizer(service)
         recognizer = r
         r.setRecognitionListener(object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {}
+
             override fun onBeginningOfSpeech() {}
+
             override fun onRmsChanged(rmsdB: Float) {}
+
             override fun onBufferReceived(buffer: ByteArray?) {}
 
             override fun onEndOfSpeech() {
@@ -369,7 +396,18 @@ class SpaceHoldVoiceController(
 
             override fun onError(error: Int) {
                 if (myToken != tokenCounter) return
-                handleEngineFailure("语音识别失败：${VoiceSessionLogic.errorReason(error)}")
+                val next = SpaceHoldVoiceLogic.nextSystemCandidateIndex(idx, sysCandidates.size, state.phase, myToken == tokenCounter)
+                if (next != null) {
+                    sysCandidateIndex = next
+                    keyboardStatus("正在切换可用的系统语音识别服务…")
+                    mainHandler.post {
+                        if (myToken == tokenCounter && state.phase == HoldPhase.RECORDING) {
+                            startSystemRecognizer(myToken, spec)
+                        }
+                    }
+                } else {
+                    handleEngineFailure("语音识别失败：${VoiceSessionLogic.errorReason(error)}")
+                }
             }
 
             override fun onResults(results: Bundle?) {
@@ -382,7 +420,17 @@ class SpaceHoldVoiceController(
 
             override fun onEvent(eventType: Int, params: Bundle?) {}
         })
-        r.startListening(buildIntent(spec))
+        try {
+            r.startListening(buildIntent(spec))
+        } catch (_: Exception) {
+            val next = SpaceHoldVoiceLogic.nextSystemCandidateIndex(idx, sysCandidates.size, state.phase, myToken == tokenCounter)
+            if (next != null) {
+                sysCandidateIndex = next
+                mainHandler.post { startSystemRecognizer(myToken, spec) }
+            } else {
+                handleEngineFailure("语音识别服务启动异常（未上屏）")
+            }
+        }
     }
 
     private fun handleFinalFromEngine(text: String) {

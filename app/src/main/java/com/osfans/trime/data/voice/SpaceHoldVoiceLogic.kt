@@ -123,4 +123,11 @@ object SpaceHoldVoiceLogic {
     )
 
     fun canCommitFinal(s: SpaceHoldState, expectedToken: Long, currentToken: Long): Boolean = s.phase == HoldPhase.FINALIZING && s.token == expectedToken && currentToken == expectedToken
+
+    /** Fallback to another installed RecognitionService component only while still holding and token unchanged. */
+    fun nextSystemCandidateIndex(currentIndex: Int, totalCount: Int, phase: HoldPhase, tokenMatches: Boolean): Int? {
+        if (!tokenMatches || phase != HoldPhase.RECORDING) return null
+        val next = currentIndex + 1
+        return if (next in 0 until totalCount) next else null
+    }
 }

@@ -100,5 +100,13 @@ class SpaceHoldVoiceLogicTest :
                 ended.state.phase shouldBe HoldPhase.IDLE
                 SpaceHoldVoiceLogic.canCommitFinal(ended.state, expectedToken = 9L, currentToken = 10L) shouldBe false
             }
+
+            then("system recognizer candidate fallback only advances while holding with matching token and stops after last") {
+                SpaceHoldVoiceLogic.nextSystemCandidateIndex(0, 2, HoldPhase.RECORDING, tokenMatches = true) shouldBe 1
+                SpaceHoldVoiceLogic.nextSystemCandidateIndex(1, 2, HoldPhase.RECORDING, tokenMatches = true) shouldBe null
+                SpaceHoldVoiceLogic.nextSystemCandidateIndex(0, 2, HoldPhase.FINALIZING, tokenMatches = true) shouldBe null
+                SpaceHoldVoiceLogic.nextSystemCandidateIndex(0, 2, HoldPhase.CANCELLED, tokenMatches = true) shouldBe null
+                SpaceHoldVoiceLogic.nextSystemCandidateIndex(0, 2, HoldPhase.RECORDING, tokenMatches = false) shouldBe null
+            }
         }
     })
