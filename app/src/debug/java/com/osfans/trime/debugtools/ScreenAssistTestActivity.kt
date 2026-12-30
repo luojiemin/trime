@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
@@ -18,12 +19,14 @@ import android.widget.LinearLayout
 import android.widget.TextView
 
 /**
- * Debug-only synthetic test page for screen assistant verification.
- * Never shipped in release APKs (lives in app/src/debug). Uses only synthetic strings.
+ * Debug-only synthetic test page for screen assistant and KeyEvent verification.
+ * Never shipped in release APKs. Uses only synthetic strings and records real KeyEvent metadata.
  */
 class ScreenAssistTestActivity : Activity() {
     private lateinit var normalEdit: EditText
+    private lateinit var secondEdit: EditText
     private lateinit var passwordEdit: EditText
+    private lateinit var keyLogView: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,6 +54,7 @@ class ScreenAssistTestActivity : Activity() {
         root.addView(tv("SYNTHETIC-MARKER-ALPHA-8842 屏幕合成样本", 20f, false))
 
         normalEdit = EditText(this).apply {
+            contentDescription = "normal_field"
             setText("normal_text_123")
             if (darkMode) {
                 setTextColor(Color.WHITE)
@@ -62,6 +66,21 @@ class ScreenAssistTestActivity : Activity() {
             isFocusableInTouchMode = true
         }
         root.addView(normalEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 24 })
+
+        secondEdit = EditText(this).apply {
+            contentDescription = "second_field"
+            setText("second_field_text")
+            hint = "second_field"
+            if (darkMode) {
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.rgb(26, 26, 30))
+            }
+            inputType = InputType.TYPE_CLASS_TEXT
+            setTextSize(20f)
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        root.addView(secondEdit, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 12 })
 
         passwordEdit = EditText(this).apply {
             setText("PwdSecret5566")
@@ -83,9 +102,34 @@ class ScreenAssistTestActivity : Activity() {
         }
         root.addView(secureBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 24 })
 
+        keyLogView = TextView(this).apply {
+            setTextSize(11f)
+            setTextColor(if (darkMode) Color.WHITE else Color.rgb(20, 30, 45))
+            text = "KEYLOG:"
+        }
+        normalEdit.setOnKeyListener { _, keyCode, event ->
+            if (event.action == KeyEvent.ACTION_DOWN || event.action == KeyEvent.ACTION_UP) {
+                val tag = (if (event.action == KeyEvent.ACTION_DOWN) "D:" else "U:") + keyCode + ":" + event.metaState
+                synchronized(events) {
+                    if (events.size >= 40) events.removeAt(0)
+                    events.add(tag)
+                }
+                keyLogView.post { keyLogView.text = "KEYLOG:" + synchronized(events) { events.joinToString(" ") } }
+            }
+            false
+        }
+        activeInstance = this
+        keyLogRef = java.lang.ref.WeakReference(keyLogView)
+        root.addView(keyLogView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = 8 })
+
         root.addView(tv("底部合成说明文本 SYNTHETIC-FOOTER-773", 16f, false))
         setContentView(root)
         applyMode(intent)
+    }
+
+    override fun onDestroy() {
+        if (activeInstance === this) activeInstance = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -110,6 +154,31 @@ class ScreenAssistTestActivity : Activity() {
                 normalEdit.requestFocus()
                 normalEdit.setSelection(normalEdit.text.length)
             }
+        }
+    }
+
+    fun applySyntheticFieldEdit(which: String, text: String) {
+        val target = if (which == "second") secondEdit else normalEdit
+        target.requestFocus()
+        target.setText(text)
+        target.setSelection(text.length)
+        target.invalidate()
+    }
+
+    companion object {
+        private val events = mutableListOf<String>()
+        private var keyLogRef: java.lang.ref.WeakReference<TextView>? = null
+
+        @Volatile private var activeInstance: ScreenAssistTestActivity? = null
+
+        fun setFieldText(which: String, text: String) {
+            activeInstance?.let { act -> act.runOnUiThread { act.applySyntheticFieldEdit(which, text) } }
+        }
+
+        fun clearKeyLog() {
+            synchronized(events) { events.clear() }
+            val tv = keyLogRef?.get()
+            tv?.post { tv.text = "KEYLOG:" }
         }
     }
 }

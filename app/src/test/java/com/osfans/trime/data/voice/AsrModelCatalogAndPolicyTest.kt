@@ -56,9 +56,9 @@ class AsrModelCatalogAndPolicyTest :
                 }
             }
 
-            then("localModel default is zipformer and SpaceHoldVoiceController uses LocalMultiAsrEngine") {
+            then("localModel default is sensevoice_small and SpaceHoldVoiceController uses LocalMultiAsrEngine") {
                 val prefsSrc = File("src/main/java/com/osfans/trime/data/prefs/AppPrefs.kt").readText()
-                prefsSrc.contains("const val DEFAULT_LOCAL_MODEL = \"zipformer\"") shouldBe true
+                prefsSrc.contains("const val DEFAULT_LOCAL_MODEL = \"sensevoice_small\"") shouldBe true
                 val ctrl = File("src/main/java/com/osfans/trime/ime/voice/SpaceHoldVoiceController.kt").readText()
                 ctrl.contains("LocalMultiAsrEngine") shouldBe true
             }
@@ -83,6 +83,13 @@ class AsrModelCatalogAndPolicyTest :
                 val c = VoiceDefaultModelPolicy.choose(mapOf("zipformer" to zip, "sensevoice_small" to svBetter))
                 c.wire shouldBe "sensevoice_small"
                 c.reason.isNotBlank() shouldBe true
+            }
+
+            then("vivo measured 9-sample summaries select sensevoice_small over zipformer and paraformer") {
+                val vivoZip = VoiceDefaultModelPolicy.ModelBenchSummary("zipformer", meanMixedErr = 0.0702, meanCer = 0.1244, meanWer = 0.3278, meanReleaseMs = 27.0, meanRtf = 0.0806, pssDeltaMb = 233.0, loadMs = 1833L)
+                val vivoSv = VoiceDefaultModelPolicy.ModelBenchSummary("sensevoice_small", meanMixedErr = 0.0434, meanCer = 0.0704, meanWer = 1.0148, meanReleaseMs = 275.0, meanRtf = 0.0518, pssDeltaMb = 274.8, loadMs = 1660L)
+                val vivoPf = VoiceDefaultModelPolicy.ModelBenchSummary("paraformer_online", meanMixedErr = 0.1392, meanCer = 0.1090, meanWer = 0.35, meanReleaseMs = 17.0, meanRtf = 0.0815, pssDeltaMb = 220.0, loadMs = 1700L)
+                VoiceDefaultModelPolicy.choose(mapOf("zipformer" to vivoZip, "sensevoice_small" to vivoSv, "paraformer_online" to vivoPf)).wire shouldBe "sensevoice_small"
             }
         }
     })

@@ -519,7 +519,7 @@ class AppPrefs(
             const val AI_FORMAT = "voice_ai_format"
             const val DEFAULT_AI_FORMAT = "light"
             const val LOCAL_MODEL = "voice_local_model"
-            const val DEFAULT_LOCAL_MODEL = "zipformer"
+            const val DEFAULT_LOCAL_MODEL = "sensevoice_small"
         }
 
         val language = string(LANGUAGE, DEFAULT_LANGUAGE)
