@@ -68,7 +68,7 @@
 ### 6.1 退出与键盘快捷开关
 
 - **面板/悬浮球退出**：面板工具行首位「退出屏幕助手」按钮、或长按悬浮球打开气泡菜单点「退出屏幕助手」，会取消在途请求、恢复窗口 `FLAG_NOT_FOCUSABLE`（清 `FLAG_ALT_FOCUSABLE_IM`）后移除面板、移除悬浮球、设 `screen_assist_enabled=false`。
-- 退出**不等于撤销系统无障碍权限**：无障碍服务保持连接但休眠（开关关闭时窗口事件、节点读取、截屏与网络均提前拦截，0 读取/0 截屏/0 网络）；重新开启开关即可恢复单个悬浮球、默认提示词与既有历史，不会重复创建服务或面板。
+- 退出**不等于撤销系统无障碍权限**：无障碍服务保持连接但进入真正零事件休眠——退出时会调用 `setServiceInfo` 将 `serviceInfo.eventTypes = 0`、`serviceInfo.flags = 0`，SystemServer 不再向本服务分发窗口变更 IPC（真机 `dumpsys accessibility` 实测 `eventTypes=` 为空）；同时清零截图字节并回收缩略图。重新开启开关时恢复原 `eventTypes`（`typeWindowStateChanged|typeWindowsChanged`）与 `flags`（`flagRetrieveInteractiveWindows`），恢复单个悬浮球、默认提示词与既有历史，不会重复创建服务或面板。
 - **键盘工具栏溢出菜单**（`•••`/四宫格菜单）：新增动态状态项 `屏助：启用` / `屏助：退出` / `屏助(需授权)`（另附「翻译选区」「生词本」入口）。已授权时点一下即可启用或退出悬浮球，无需进入主设置；未授权时点一下跳转系统无障碍设置并提示开启服务，不会自动开启 `screen_assist_enabled`。
 
 ### 6.2 翻译
@@ -91,12 +91,20 @@
 - 入口：屏AI 面板工具行「读网页」→ 输入 `http(s)` 链接（打开栏位自动聚焦 URL 输入框并弹键盘）→ 点「读取预览」。预览阶段只在本地显示网页标题、正文字符数与正文前 600 字预览（0 AI 请求、0 历史写入）。
 - 预览就绪后可选「总结 / 解释 / 翻译 / 提问」（「提问」需先在提示词框输入具体问题）发送给模型，来源标签「读网页」（`mode=web_page`）进入统一会话，可继续文字追问（不附图片）。「翻译」按当前默认目标语言规则翻译网页正文。
 - 安全与限制：
-  - 仅 http/https；阻止 `file/content/data/javascript` 等协议、userinfo 凭据、`localhost`/`.local`、回环/私网/链路本地/ULA/CGNAT IP（含 DNS 解析结果与 IPv4-mapped IPv6、数字变形 IP）；**每次跳转与重定向都重新校验 URL 与 DNS**，防重定向逃逸 SSRF；最多 3 次重定向，超时 8s/10s，下载上限 1.5MB，正文预算 10,000 字。
+  - 仅 http/https；阻止 `file/content/data/javascript` 等协议、userinfo 凭据、`localhost`/`.local`、回环/私网/链路本地/ULA/CGNAT IP（含 DNS 解析结果与 IPv4-mapped IPv6、数字变形 IP）；**每次跳转与重定向都重新校验 URL 与 DNS**，防重定向逃逸 SSRF；最多 3 次重定向，超时连 10s/读 15s，下载硬上限 2MB，正文预算 12,000 字。连接采用 DNS Pinning（TCP 直连已校验公网 IP，HTTPS 用原域名做 SNI 与证书主机名校验，消除 DNS Rebinding），发送 `Accept-Encoding: identity` 并拒绝非 `identity` 的压缩编码响应以防压缩炸弹；数字 IP 支持严格 `inet_aton` 规则（含 `0x` 十六进制、`0` 八进制、单整数与 2/3 段写法）。
   - 发送诚实 UA、不带 Cookie/登录态；先检查同源 `robots.txt` 明确规则，遇 Disallow 停止；HTTP 401/402/403/407/429、页面验证码/登录提示均拒绝并可见报错，**不绕过登录、付费墙、robots 或验证码**。非网页类型或 JS 重度空壳页（静态正文过少）明确提示「改用浏览器打开后用屏AI「问屏幕」」。
   - 网页正文作为不可信资料包裹防注入分隔标记，仅本轮传给模型；**本地历史不存网页原文/HTML 与 URL 查询串**，只存域名、标题、≤800 字脱敏节选与问答。网络/超时/DNS 错误均在状态与预览区可见。
-- 实现未新增第三方 HTML 依赖（复用内置 `HttpURLConnection` 与轻量静态提取器，保留段落/列表与 `<pre>` 代码缩进）。
+- 实现未新增第三方 HTML 依赖（内置裸 Socket/SSLSocket HTTP/1.1 拉取器 `PinnedSocketTransport` + 轻量静态提取器，保留段落/列表与 `<pre>` 代码缩进；全链路不使用 WebView）。
 
 ### 6.5 验收与恢复记录
 
 - 719 项 JVM 单测（663 既有 + 56 新增，全部 audit 断言未改）与根 `spotlessCheck`、`assembleDebug` 在 SerialGC 低内存下全绿。
 - 最终 vivo 验收以代码 commit `d3b0359c9bbe20bf7b507f6f1bd6cab1a53417ca` 对应 APK（SHA-256 `77ad9ae8252095434b52c281762742832beb2da7a876cd3c3f52ba19b745d6b9`）一次完整跑通 T1–T5（退出休眠与工具栏启退/授权跳转、三入口翻译与隐私、生词本去重/编辑/AI 释义/导出/隔离/重启、公开网页预览与 6 类 SSRF 拦截及总结追问翻译、exit-info 0 新崩溃/ANR），恢复报告 `F:/AI/ime/vivo-assist-tools-restore.json` `all_ok=true`。详见 `F:/AI/ime/PLAN.md` 第 27 节与 `F:/AI/ime/vivo-assist-tools-final-summary.json`。
+
+## 7. Phase 0 安全与省电基线加固（2026-12-31）
+
+- 备份与传输隐私：`allowBackup=false` 并同时配置 `fullBackupContent`/`dataExtractionRules`（排除两份 KeyStore 偏好、`ai_history/`、`vocab/`、`vocab_book/`、`jarvis_memory/`、`audit/`、`clipboard.db` 及 wal/shm/journal 与全部 `cache`）；`network_security_config.xml` 全禁明文 HTTP 且只信任系统 CA；Kimi/DeepSeek/Gemini 接口强制 `https://` 且禁用自动重定向（`instanceFollowRedirects=false`），模型下载同样仅 HTTPS 手动逐跳校验；错误与历史日志额外脱敏 URL 查询参数中的 token/secret。
+- 默认敏感黑名单扩充：新增微信、企微、云闪付、系统设置、各厂商安装器、短信/MMS、Google/微软/Duo/FreeOTP 验证器、KeePass 与系统通话相关包；新增 `keyguardLocked`（锁屏未解锁）与 `browserIncognito`（无痕来源标记）拦截并同步禁止入历史。
+- 模型与临时文件内存治理：本地 ASR 模型在语音空闲 **120 秒**或收到系统内存压力回调（`onTrimMemory`）时释放原生 recognizer（下次语音自动重新加载）；语音识别 PCM 缓冲用后清零；退出/发送完成后截图字节 `fill(0)` 并回收 `Bitmap`；私有 `cacheDir/jarvis_tmp` 等目录超过 10 分钟的孤儿临时文件在应用启动与内存回收时清理。
+- 工作调度与导出收敛：WorkManager 统一由 `TrimeApplication : Configuration.Provider` 接管，不再手动重复 `WorkManager.initialize`；`RimeDataProvider` 全部 docId/显示名做规范路径包含与 `safeDisplayName` 校验；`FileProvider` 移除 `<root-path>` 仅保留最小目录。
+- 边界说明：工具确认票据/污点传播、通知隐私过滤与环形缓冲、数据最小化与 JPEG EXIF 剥离目前是纯策略与机检层加固，为未来阶段的安全地基，未在本版开启后台通知监听或自动执行系统工具。
