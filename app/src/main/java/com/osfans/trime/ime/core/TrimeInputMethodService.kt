@@ -1461,6 +1461,10 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         Toast.makeText(this, if (floatingModeActive) "已切到浮动键盘" else "已切回底部键盘", Toast.LENGTH_SHORT).show()
     }
 
+    fun debugStartAiCard(option: String) {
+        floatingMainHandler.post { inputView?.debugStartAiCard(option) }
+    }
+
     fun collapseFloatingKeyboard() {
         FloatingImeState.updateKeyboardGeometry(false, floatingModeActive, null)
         requestHideSelf(0)
@@ -1522,6 +1526,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             .put("keys", runCatching { org.json.JSONArray(inputView?.debugVisibleKeysJson() ?: "[]") }.getOrElse { org.json.JSONArray() })
             .put("controls", runCatching { org.json.JSONArray(inputView?.debugFloatingControlsJson() ?: "[]") }.getOrElse { org.json.JSONArray() })
             .put("ui", runCatching { org.json.JSONObject(inputView?.debugUiTargetsJson() ?: "{}") }.getOrElse { org.json.JSONObject() })
+            .put("card", runCatching { org.json.JSONObject(inputView?.debugCardStateJson() ?: "{}") }.getOrElse { org.json.JSONObject() })
             .toString()
     }
 

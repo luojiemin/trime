@@ -750,6 +750,10 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             bringPanelUp()
             return
         }
+        if (panelMode == ScreenPanelMode.ASK_HISTORY) {
+            showPanelUI()
+            return
+        }
         captureScreenForPanel(forceNewCapture = true)
     }
 
@@ -1573,6 +1577,30 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             .put("requestInFlight", inFlightJob?.isActive == true)
             .put("sessionSeq", promptSession.seq)
             .put("panelFlags", flags)
+            .put(
+                "historyRows",
+                org.json.JSONArray().apply {
+                    val box = historyRowsBox
+                    if (box != null && panelMode == ScreenPanelMode.ASK_HISTORY) {
+                        for (i in 0 until box.childCount) {
+                            val row = box.getChildAt(i) as? LinearLayout ?: continue
+                            val mainV = row.getChildAt(0) ?: continue
+                            val delV = row.getChildAt(1) ?: continue
+                            val tag = mainV.tag as? String ?: continue
+                            val l1 = IntArray(2).also { mainV.getLocationOnScreen(it) }
+                            val l2 = IntArray(2).also { delV.getLocationOnScreen(it) }
+                            put(
+                                org.json.JSONObject()
+                                    .put("sessionId", tag)
+                                    .put("cx", l1[0] + mainV.width / 2)
+                                    .put("cy", l1[1] + mainV.height / 2)
+                                    .put("delCx", l2[0] + delV.width / 2)
+                                    .put("delCy", l2[1] + delV.height / 2),
+                            )
+                        }
+                    }
+                },
+            )
             .put("flagNotFocusable", (flags and ScreenAssistWindowPolicy.FLAG_NOT_FOCUSABLE) != 0)
             .put("flagAltFocusableIm", (flags and ScreenAssistWindowPolicy.FLAG_ALT_FOCUSABLE_IM) != 0)
             .put("flagNotTouchModal", (flags and ScreenAssistWindowPolicy.FLAG_NOT_TOUCH_MODAL) != 0)
@@ -1614,8 +1642,19 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             .put("contextChipVisible", contextChipView?.visibility == View.VISIBLE)
             .put("contextChipText", contextChipView?.text?.toString() ?: "")
             .put("contextPreviewText", contextPreviewView?.text?.toString() ?: "")
-            .put("resultVisible", resultView?.visibility == View.VISIBLE)
+            .put("contextPreviewExpanded", contextPreviewExpanded)
+            .put("activeSessionId", activeChatSession?.sessionId ?: "")
+            .put("activeSessionMode", activeChatSession?.mode ?: "")
+            .put("activeSessionMessageCount", activeChatSession?.messages?.size ?: 0)
+            .put("lastAnswerTruncated", lastAnswerTruncated)
             .put("resultTextLength", resultView?.text?.length ?: 0)
+            .put("resultText", if (debuggable) resultView?.text?.toString() ?: "" else "")
+            .put("historyMode", panelMode == ScreenPanelMode.ASK_HISTORY)
+            .put("panelModeName", panelMode.name)
+            .put("historyClearText", historyClearBtn?.text?.toString() ?: "")
+            .put("contextPreviewBoxShown", contextPreviewBox?.isShown == true)
+            .put("pendingSnapshotRefresh", pendingSnapshotRefresh)
+            .put("resultVisible", resultView?.visibility == View.VISIBLE)
             .put(
                 "controls",
                 org.json.JSONArray().apply {
@@ -1624,19 +1663,38 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                     put(panelBtnObj("copy", copyButton))
                     put(panelBtnObj("tab_text", tabTextView))
                     put(panelBtnObj("tab_screen", tabScreenView))
+                    put(panelBtnObj("tab_history", tabHistoryView))
+                    put(panelBtnObj("expand", expandSessionBtn))
+                    put(panelBtnObj("continue_trunc", continueTruncBtn))
+                    put(panelBtnObj("snapshot_update", snapshotUpdateBtn))
+                    put(panelBtnObj("history_clear", historyClearBtn))
+                    put(panelBtnObj("context_preview", contextPreviewView))
+                    put(panelBtnObj("history_search", historySearchEdit))
                 },
             )
             .toString()
     }
 
     private fun panelBtnObj(name: String, v: View?): org.json.JSONObject {
-        if (v == null) return org.json.JSONObject().put("name", name).put("shown", false)
+        if (v == null) return org.json.JSONObject().put("name", name).put("shown", false).put("enabled", false)
         val loc = IntArray(2).also { v.getLocationOnScreen(it) }
         return org.json.JSONObject()
             .put("name", name)
             .put("cx", loc[0] + v.width / 2)
             .put("cy", loc[1] + v.height / 2)
+            .put("enabled", v.isEnabled)
             .put("shown", v.isShown && v.width > 0)
+    }
+
+    fun debugSetPromptText(text: String) {
+        questionEdit?.let { qe ->
+            qe.setText(text)
+            qe.setSelection(qe.text.length)
+        }
+    }
+
+    fun debugSetHistorySearch(text: String) {
+        historySearchEdit?.setText(text)
     }
 
     private fun updateTabStyles() {
@@ -1773,16 +1831,13 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             if (isTextMode) qe.hint = "输入问题（默认“解释一下”直接作用于选区/当前页文字）" else qe.hint = "输入问题（支持中文、多行）"
         }
         renderCurrentContextPreview()
-        val msg = overrideMsg ?: when {
-            panelMode == ScreenPanelMode.ASK_TEXT -> {
-                val src = currentContextDecision?.source ?: TextContextSource.MANUAL_ONLY
-                if (src != TextContextSource.MANUAL_ONLY) "将发送${src.chipLabel}上下文（纯文本无截图），确认后外发" else "仅发送你输入的问题"
-            }
-
-            plan.allowed -> conciseMessageFor("ok", plan.message)
-
-            else -> plan.message
-        }
+        val msg = overrideMsg ?: ScreenTextContextPolicy.panelStatusMessage(
+            isAskText = panelMode == ScreenPanelMode.ASK_TEXT,
+            source = currentContextDecision?.source ?: TextContextSource.MANUAL_ONLY,
+            planAllowed = plan.allowed,
+            planMessage = plan.message,
+            defaultOkMessage = conciseMessageFor("ok", plan.message),
+        )
         statusView?.text = msg
         statusView?.setTextColor(if (plan.allowed) Color.rgb(186, 193, 205) else Color.rgb(255, 145, 135))
 
@@ -2007,6 +2062,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                         image = attachImg,
                         allowNetwork = networkAllowed,
                         allowPersist = persistAllowed,
+                        maxTokensOverride = com.osfans.trime.ime.ai.session.AiHistoryRuntime.debugMaxTokensOverride(this@ScreenAssistAccessibilityService),
                         isStale = { turnTag != screenTurnSeq || panelView == null },
                         onPartial = { partial ->
                             withContext(Dispatchers.Main.immediate) {
@@ -2117,6 +2173,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                     else -> ""
                 }
                 val main = TextView(this@ScreenAssistAccessibilityService).apply {
+                    tag = s.sessionId
                     text = "${s.title}\n${s.source.label} · ${s.provider}/${s.model} · ${df.format(java.util.Date(s.updatedAtMs))}$flag\n${AiHistoryPolicy.previewOf(s, 60)}"
                     textSize = 12f
                     setTextColor(Color.rgb(238, 240, 245))

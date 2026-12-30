@@ -95,6 +95,18 @@ class ScreenTextContextPolicyTest :
                 d.expandedPreview shouldContain "焦点核心段"
             }
 
+            then("被 plan 拒绝时 statusText 优先显示实际拦截原因而非 ASK_TEXT 默认“仅发送你输入的问题”") {
+                val reason = "当前应用包名「com.example.test」在敏感黑名单中，禁止读取或上传屏幕"
+                val mSel = ScreenTextContextPolicy.panelStatusMessage(true, TextContextSource.SELECTION, false, reason, "仅本地预览")
+                val mMan = ScreenTextContextPolicy.panelStatusMessage(true, TextContextSource.MANUAL_ONLY, false, reason, "仅本地预览")
+                mSel shouldBe reason
+                mMan shouldBe reason
+                mSel shouldNotContain "仅发送你输入的问题"
+                mSel shouldNotContain "将发送"
+                ScreenTextContextPolicy.panelStatusMessage(true, TextContextSource.SELECTION, true, "ok", "仅本地预览") shouldContain "选中文字"
+                ScreenTextContextPolicy.panelStatusMessage(true, TextContextSource.MANUAL_ONLY, true, "ok", "仅本地预览") shouldBe "仅发送你输入的问题"
+            }
+
             then("更新屏幕快照仅允许问屏幕，问文字/问历史禁止且不覆盖选区语义，SCREEN_TEXT 首轮与追问均绝不带图") {
                 ScreenTextContextPolicy.isSnapshotRefreshAllowed(ScreenPanelMode.ASK_SCREEN) shouldBe true
                 ScreenTextContextPolicy.isSnapshotRefreshAllowed(ScreenPanelMode.ASK_TEXT) shouldBe false

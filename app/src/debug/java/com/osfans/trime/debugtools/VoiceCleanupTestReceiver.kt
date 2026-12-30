@@ -50,6 +50,10 @@ class VoiceCleanupTestReceiver : BroadcastReceiver() {
                         com.osfans.trime.ime.ai.provider.ProviderKeyStore(context, com.osfans.trime.ime.ai.provider.AiProviderId.KIMI).clear()
                     }
 
+                    key == "__CLEAR_AI_HISTORY__" -> {
+                        com.osfans.trime.ime.ai.session.AiHistoryRuntime.repository(context).clearAll()
+                    }
+
                     key.isBlank() -> Unit
 
                     value == "__REMOVE__" -> editor.remove(key)
@@ -68,6 +72,74 @@ class VoiceCleanupTestReceiver : BroadcastReceiver() {
                     intent.getStringExtra("which") ?: "normal",
                     intent.getStringExtra("text") ?: "",
                 )
+            }
+
+            ACTION_DEBUG_387 -> {
+                val cmd = intent.getStringExtra("cmd").orEmpty()
+                when (cmd) {
+                    "select_range" -> ScreenAssistTestActivity.selectRange(
+                        intent.getStringExtra("which") ?: "normal",
+                        intent.getIntExtra("start", 0),
+                        intent.getIntExtra("end", 0),
+                    )
+
+                    "marker_text" -> ScreenAssistTestActivity.setMarkerText(intent.getStringExtra("text") ?: "NEBULA7391")
+
+                    "set_prompt" -> android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugSetPromptText(intent.getStringExtra("text") ?: "")
+                    }
+
+                    "set_history_search" -> android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugSetHistorySearch(intent.getStringExtra("text") ?: "")
+                    }
+
+                    "card_start" -> {
+                        com.osfans.trime.ime.core.TrimeInputMethodService.debugActiveInstance?.get()?.debugStartAiCard(intent.getStringExtra("option") ?: "ask")
+                    }
+
+                    "retention_probe" -> {
+                        val f = java.io.File(context.filesDir, "retention_probe_387.json")
+                        if (f.exists()) f.delete()
+                        Thread {
+                            val repo = com.osfans.trime.ime.ai.session.AiHistoryRuntime.repository(context)
+                            val now = System.currentTimeMillis()
+                            val ret = com.osfans.trime.ime.ai.session.AiHistoryPolicy.RETENTION_7D
+                            val oldId = "probe-old-31d"
+                            repo.upsert(
+                                com.osfans.trime.ime.ai.session.AiChatSession(
+                                    oldId,
+                                    "screen_text",
+                                    "probe-old",
+                                    now - 31 * 86_400_000L,
+                                    now - 31 * 86_400_000L,
+                                    "kimi",
+                                    "probe",
+                                    emptyList(),
+                                ),
+                                nowMs = now - 31 * 86_400_000L,
+                            )
+                            val afterOld = repo.list(nowMs = now).map { it.sessionId }
+                            val capProbe = com.osfans.trime.ime.ai.session.InMemoryAiHistoryRepository(maxSessions = 5)
+                            for (i in 1..12) {
+                                capProbe.upsert(
+                                    com.osfans.trime.ime.ai.session.AiChatSession("c$i", "keyboard_ask", "c$i", now + i, now + i, "kimi", "m", emptyList()),
+                                    nowMs = now,
+                                )
+                            }
+                            val capIds = capProbe.list(nowMs = now).map { it.sessionId }
+                            f.writeText(
+                                org.json.JSONObject()
+                                    .put("oldPresentAfter31d", oldId in afterOld)
+                                    .put("capSize", capIds.size)
+                                    .put("capIds", org.json.JSONArray(capIds))
+                                    .put("retentionWindow7d", com.osfans.trime.ime.ai.session.AiHistoryPolicy.retentionWindowMs(ret))
+                                    .put("retentionWindowDefault30", com.osfans.trime.ime.ai.session.AiHistoryPolicy.retentionWindowMs("30"))
+                                    .put("atMs", now)
+                                    .toString(),
+                            )
+                        }.start()
+                    }
+                }
             }
 
             ACTION_DEBUG_STATE -> {
@@ -98,6 +170,7 @@ class VoiceCleanupTestReceiver : BroadcastReceiver() {
         const val ACTION_SET_PREF = "com.osfans.trime.debugtools.SET_TEST_PREF"
         const val ACTION_SET_FIELD = "com.osfans.trime.debugtools.SET_TEST_FIELD"
         const val ACTION_DEBUG_STATE = "com.osfans.trime.debugtools.DEBUG_STATE_385"
+        const val ACTION_DEBUG_387 = "com.osfans.trime.debugtools.DEBUG_AI387"
         const val DEBUG_STATE_FILE = "debug_385_state.json"
     }
 }

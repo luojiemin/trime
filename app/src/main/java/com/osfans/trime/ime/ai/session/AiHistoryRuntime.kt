@@ -26,4 +26,12 @@ object AiHistoryRuntime {
     }
 
     fun newSessionId(): String = UUID.randomUUID().toString()
+
+    fun debugMaxTokensOverride(context: Context): Int? {
+        val appInfo = context.applicationInfo ?: return null
+        if (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return null
+        val prefs = context.getSharedPreferences(context.packageName + "_preferences", Context.MODE_PRIVATE)
+        val v = prefs.getInt("debug_ai_max_tokens_override", -1)
+        return if (v > 0) v else null
+    }
 }

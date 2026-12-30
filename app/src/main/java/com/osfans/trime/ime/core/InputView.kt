@@ -289,6 +289,12 @@ class InputView(
 
     fun debugVisibleKeysJson(): String = keyboardWindow.debugVisibleKeysJson()
 
+    fun debugCardStateJson(): String = runCatching { aiCardController.debugCardStateJson() }.getOrDefault("{}")
+
+    fun debugStartAiCard(option: String) {
+        aiCardController.start(option)
+    }
+
     fun debugFloatingControlsJson(): String {
         val arr = org.json.JSONArray()
         for (i in 0 until floatingHeader.childCount) {

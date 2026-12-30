@@ -105,6 +105,7 @@ class AiCardController(
     private var lastAssistantText: String = ""
     private var clearConfirmUntilMs = 0L
     private var retryLastTurn: (() -> Unit)? = null
+    private val historyRowViewRefs = mutableListOf<Triple<String, TextView, TextView>>()
 
     val root: View
 
@@ -973,6 +974,7 @@ class AiCardController(
                         deepMode = deep,
                         image = null,
                         allowPersist = allowPersistNow,
+                        maxTokensOverride = com.osfans.trime.ime.ai.session.AiHistoryRuntime.debugMaxTokensOverride(service),
                         isStale = { seq != requestSeq || epochAtStart != inputSessionEpoch || root.visibility != View.VISIBLE },
                         onPartial = { partial ->
                             withContext(Dispatchers.Main.immediate) {
@@ -1120,6 +1122,7 @@ class AiCardController(
             }
             if (seq != requestSeq || root.visibility != View.VISIBLE) return@launch
             historyItems.removeAllViews()
+            historyRowViewRefs.clear()
             val textColor = scope.colors.keyTextColor
             val subColor = scope.colors.commentTextColor
             val df = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.getDefault())
@@ -1177,6 +1180,7 @@ class AiCardController(
                 row.addView(main, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
                 row.addView(del, LinearLayout.LayoutParams(service.dp(52), service.dp(40)))
                 historyItems.addView(row)
+                historyRowViewRefs.add(Triple(s.sessionId, main, del))
             }
         }
     }
@@ -1222,6 +1226,71 @@ class AiCardController(
             updateButtonsAlpha()
             scrollToBottom()
         }
+    }
+
+    private fun cardBtnObj(name: String, v: View): org.json.JSONObject {
+        val loc = IntArray(2).also { v.getLocationOnScreen(it) }
+        return org.json.JSONObject()
+            .put("name", name)
+            .put("cx", loc[0] + v.width / 2)
+            .put("cy", loc[1] + v.height / 2)
+            .put("shown", v.isShown && v.width > 0)
+            .put("enabled", v.isEnabled)
+    }
+
+    fun debugCardStateJson(): String {
+        val debuggable = (service.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
+        val rowsArr = org.json.JSONArray()
+        if (historyScroll.visibility == View.VISIBLE) {
+            for ((sid, main, del) in historyRowViewRefs) {
+                if (!main.isShown) continue
+                val l1 = IntArray(2).also { main.getLocationOnScreen(it) }
+                val l2 = IntArray(2).also { del.getLocationOnScreen(it) }
+                rowsArr.put(
+                    org.json.JSONObject()
+                        .put("sessionId", sid)
+                        .put("cx", l1[0] + main.width / 2)
+                        .put("cy", l1[1] + main.height / 2)
+                        .put("delCx", l2[0] + del.width / 2)
+                        .put("delCy", l2[1] + del.height / 2),
+                )
+            }
+        }
+        return org.json.JSONObject()
+            .put("rootVisible", root.visibility == View.VISIBLE)
+            .put("title", titleView.text?.toString() ?: "")
+            .put("status", statusView.text?.toString() ?: "")
+            .put("outputLength", outputView.text?.length ?: 0)
+            .put("outputText", if (debuggable) outputView.text?.toString() ?: "" else "")
+            .put("sessionId", activeSession?.sessionId ?: "")
+            .put("sessionMessageCount", activeSession?.messages?.size ?: 0)
+            .put("lastTruncated", (reducer.state as? AiStreamState.Succeeded)?.isTruncated == true || (reducer.state as? AiStreamState.EmptyResult)?.isTruncated == true)
+            .put("streamState", reducer.state::class.simpleName ?: "")
+            .put("failureMessage", (reducer.state as? AiStreamState.Failed)?.message ?: "")
+            .put("historyClearText", historyClearBtn.text?.toString() ?: "")
+            .put("historyVisible", historyScroll.visibility == View.VISIBLE)
+            .put("isStreaming", reducer.state is AiStreamState.Streaming)
+            .put(
+                "buttons",
+                org.json.JSONArray().apply {
+                    put(cardBtnObj("length", lengthButton))
+                    put(cardBtnObj("deep", deepButton))
+                    put(cardBtnObj("expand", expandButton))
+                    put(cardBtnObj("continue", continueButton))
+                    put(cardBtnObj("field_followup", fieldFollowupButton))
+                    put(cardBtnObj("history", historyButton))
+                    put(cardBtnObj("copy", copyButton))
+                    put(cardBtnObj("cancel", cancelButton))
+                    put(cardBtnObj("replace", replaceButton))
+                    put(cardBtnObj("append", appendButton))
+                    put(cardBtnObj("close", closeButton))
+                    put(cardBtnObj("history_back", historyBackBtn))
+                    put(cardBtnObj("history_search", historySearchBtn))
+                    put(cardBtnObj("history_clear", historyClearBtn))
+                },
+            )
+            .put("historyRows", rowsArr)
+            .toString()
     }
 
     fun dismissCard() {

@@ -20,6 +20,24 @@ object ScreenTextContextPolicy {
 
     fun isSnapshotRefreshAllowed(mode: ScreenPanelMode): Boolean = mode == ScreenPanelMode.ASK_SCREEN
 
+    fun panelStatusMessage(
+        isAskText: Boolean,
+        source: TextContextSource,
+        planAllowed: Boolean,
+        planMessage: String,
+        defaultOkMessage: String,
+    ): String {
+        if (!planAllowed) return planMessage
+        if (isAskText) {
+            return if (source != TextContextSource.MANUAL_ONLY) {
+                "将发送${source.chipLabel}上下文（纯文本无截图），确认后外发"
+            } else {
+                "仅发送你输入的问题"
+            }
+        }
+        return defaultOkMessage
+    }
+
     data class NodeTextInfo(
         val text: String?,
         val isPassword: Boolean,

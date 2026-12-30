@@ -39,9 +39,19 @@ class ScreenAssistTestActivity : Activity() {
     private lateinit var passwordEdit: EditText
     private lateinit var keyLogView: TextView
     private var gameEdit: EditText? = null
+    private var emptyPageMode: Boolean = false
+    private var markerView: TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        emptyPageMode = intent.getBooleanExtra("empty_page", false)
+        if (emptyPageMode) {
+            window.statusBarColor = Color.rgb(18, 24, 38)
+            setContentView(FrameLayout(this).apply { setBackgroundColor(Color.rgb(18, 24, 38)) })
+            activeInstance = this
+            applyGameWindowMode(false)
+            return
+        }
         if (intent.getBooleanExtra("game_mode", false)) {
             window.statusBarColor = Color.BLACK
             setContentView(buildGameArena())
@@ -69,6 +79,7 @@ class ScreenAssistTestActivity : Activity() {
         root.addView(tv("ScreenAssistTestActivity 合成测试页", 22f, true))
         val marker = tv("NEBULA7391", 38f, true)
         marker.setTextColor(if (darkMode) Color.rgb(220, 230, 255) else Color.rgb(10, 60, 170))
+        markerView = marker
         root.addView(marker)
         root.addView(tv("SYNTHETIC-MARKER-ALPHA-8842 屏幕合成样本", 20f, false))
 
@@ -166,6 +177,19 @@ class ScreenAssistTestActivity : Activity() {
     }
 
     private fun applyMode(src: Intent) {
+        val wantEmpty = src.getBooleanExtra("empty_page", false)
+        if (wantEmpty != emptyPageMode) {
+            recreate()
+            return
+        }
+        if (emptyPageMode) return
+        if (::normalEdit.isInitialized) {
+            normalEdit.imeOptions = if (src.getBooleanExtra("no_personalized", false)) {
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+            } else {
+                0
+            }
+        }
         val wantGame = src.getBooleanExtra("game_mode", false)
         if (wantGame != (gameEdit != null)) {
             recreate()
@@ -341,6 +365,30 @@ class ScreenAssistTestActivity : Activity() {
 
         fun setFieldText(which: String, text: String) {
             activeInstance?.let { act -> act.runOnUiThread { act.applySyntheticFieldEdit(which, text) } }
+        }
+
+        fun selectRange(which: String, start: Int, end: Int) {
+            activeInstance?.let { act ->
+                act.runOnUiThread {
+                    val target = if (which == "second") {
+                        if (!act::secondEdit.isInitialized) return@runOnUiThread
+                        act.secondEdit
+                    } else {
+                        if (!act::normalEdit.isInitialized) return@runOnUiThread
+                        act.normalEdit
+                    }
+                    target.requestFocus()
+                    val maxLen = target.text.length
+                    val s = start.coerceIn(0, maxLen)
+                    val e = end.coerceIn(s, maxLen)
+                    target.setSelection(s, e)
+                    target.post { target.setSelection(s, e) }
+                }
+            }
+        }
+
+        fun setMarkerText(text: String) {
+            activeInstance?.let { act -> act.runOnUiThread { act.markerView?.text = text } }
         }
 
         fun clearKeyLog() {

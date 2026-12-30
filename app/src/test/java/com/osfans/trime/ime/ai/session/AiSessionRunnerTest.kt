@@ -92,6 +92,18 @@ class AiSessionRunnerTest :
                 }
             }
 
+            then("debug maxTokensOverride 生效于真实构造的 AiChatRequest，null/非正数回落档位预算") {
+                runBlocking {
+                    val repo = InMemoryAiHistoryRepository()
+                    val provider = FakeSessionProvider { listOf(KimiStreamEvent.Delta("ok"), KimiStreamEvent.Done(200, null, "length")) }
+                    val runner = AiSessionRunner(repo) { provider }
+                    runner.runTurn(baseParams("s-ov1", kind = AiTurnKind.NEW_TOPIC, text = "q").copy(maxTokensOverride = 180))
+                    provider.requests.last().maxTokens shouldBe 180
+                    runner.runTurn(baseParams("s-ov2", kind = AiTurnKind.NEW_TOPIC, text = "q").copy(maxTokensOverride = -1))
+                    provider.requests.last().maxTokens shouldBe 4_096
+                }
+            }
+
             then("键盘会话即使未来源对象混入图片参数也绝不附到非屏幕来源请求") {
                 runBlocking {
                     val repo = InMemoryAiHistoryRepository()
