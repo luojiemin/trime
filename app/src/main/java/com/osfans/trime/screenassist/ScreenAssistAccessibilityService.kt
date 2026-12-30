@@ -165,10 +165,10 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
 
     private val showKeyboardRunnable: Runnable by lazy {
         Runnable {
-            val qe = questionEdit ?: return@Runnable
+            val target = (if (panelMode == ScreenPanelMode.ASK_HISTORY) historySearchEdit else questionEdit) ?: return@Runnable
             if (panelView == null || !promptSession.editing) return@Runnable
-            qe.requestFocus()
-            inputMethodManager.showSoftInput(qe, InputMethodManager.SHOW_IMPLICIT)
+            target.requestFocus()
+            inputMethodManager.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT)
             if (!FloatingImeState.keyboardVisible && showKeyboardRetryCount < 3) {
                 showKeyboardRetryCount++
                 mainHandler.postDelayed(showKeyboardRunnable, 260L)
@@ -1358,13 +1358,8 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun focusHistorySearch() {
-        val v = panelView ?: return
-        val lp = panelLp ?: (v.layoutParams as? WindowManager.LayoutParams) ?: return
-        lp.flags = ScreenAssistWindowPolicy.editingFlags(panelBaseFlags)
-        runCatching { windowManager.updateViewLayout(v, lp) }
-        val se = historySearchEdit ?: return
-        se.requestFocus()
-        inputMethodManager.showSoftInput(se, InputMethodManager.SHOW_IMPLICIT)
+        if (panelView == null) return
+        enterPromptEditing(showKeyboard = true)
     }
 
     private fun panelSafeTopPx(view: View): Int {
@@ -1440,6 +1435,8 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
 
     private fun enterPromptEditing(showKeyboard: Boolean) {
         val view = panelView ?: return
+        val targetEdit = if (panelMode == ScreenPanelMode.ASK_HISTORY) historySearchEdit else questionEdit
+        targetEdit ?: return
         val lp = panelLp ?: (view.layoutParams as? WindowManager.LayoutParams) ?: return
         promptSession = PromptSessionReducer.promptTapped(promptSession)
         val seq = promptSession.seq
@@ -1466,11 +1463,9 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         }
         FloatingImeState.setScreenAssistSession(true, true)
         mainHandler.removeCallbacks(idleBubbleRunnable)
-        questionEdit?.let { qe ->
-            qe.requestFocus()
-            qe.setSelection(qe.text.length)
-            if (showKeyboard) scheduleShowKeyboardOnPrompt()
-        }
+        targetEdit.requestFocus()
+        targetEdit.setSelection(targetEdit.text.length)
+        if (showKeyboard) scheduleShowKeyboardOnPrompt()
         updatePanelPositionForKeyboard()
     }
 
@@ -1495,6 +1490,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             runCatching { inputMethodManager.hideSoftInputFromWindow(token, 0) }
         }
         questionEdit?.clearFocus()
+        historySearchEdit?.clearFocus()
         promptSession = PromptSessionReducer.keyboardHidden(promptSession)
         val lp = panelLp ?: (view.layoutParams as? WindowManager.LayoutParams)
         if (lp != null) {
