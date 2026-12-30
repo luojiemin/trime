@@ -114,19 +114,63 @@ object ScreenSafetyGate {
     /** Must only call nodeText getter on non-password nodes in caller. */
     fun shouldCollectNodeText(nodeIsPassword: Boolean, text: String?): Boolean = !nodeIsPassword && !text.isNullOrBlank()
 
-    /** Pure check on stride-sampled luminance values: catches black/redacted frames even with status bar icons. */
-    fun isNearBlankOrRedactedLums(lums: IntArray, meanLimit: Int = 20, maxBrightFraction: Double = 0.06): Boolean {
-        if (lums.isEmpty()) return true
-        var sum = 0L
-        var bright = 0
-        for (v in lums) {
-            sum += v
-            if (v > 35) bright++
+    data class FrameStats(
+        val mean: Double,
+        val stddev: Double,
+        val brightFraction: Double,
+        val edgeCount: Int,
+        val activeBands: Int,
+    )
+
+    /**
+     * Computes multi-factor structure stats from a stride-sampled luminance grid (row-major, gridW x gridH).
+     * Excludes top 8% of rows (status bar icons) so only window content structure is judged.
+     */
+    fun computeFrameStats(lums: IntArray, gridW: Int, gridH: Int): FrameStats {
+        if (gridW <= 0 || gridH <= 0 || lums.size < gridW * gridH) {
+            return FrameStats(0.0, 0.0, 0.0, 0, 0)
         }
-        val mean = sum.toDouble() / lums.size
-        val brightFrac = bright.toDouble() / lums.size
-        return mean <= meanLimit || brightFrac <= maxBrightFraction
+        val startY = (gridH * 0.08).toInt().coerceIn(0, gridH)
+        val n = gridW * (gridH - startY)
+        if (n <= 0) return FrameStats(0.0, 0.0, 0.0, 0, 0)
+        var sum = 0.0
+        var sumSq = 0.0
+        var bright = 0
+        var edges = 0
+        val bandBright = IntArray(16)
+        val bandTotal = IntArray(16)
+        for (y in startY until gridH) {
+            val b = minOf(15, y * 16 / gridH)
+            val rowOff = y * gridW
+            for (x in 0 until gridW) {
+                val v = lums[rowOff + x]
+                sum += v
+                sumSq += v * v
+                if (v >= 90) {
+                    bright++
+                    bandBright[b]++
+                }
+                bandTotal[b]++
+                if (x + 1 < gridW && kotlin.math.abs(v - lums[rowOff + x + 1]) >= 45) edges++
+                if (y > startY && kotlin.math.abs(v - lums[rowOff - gridW + x]) >= 45) edges++
+            }
+        }
+        val mean = sum / n
+        val variance = (sumSq / n - mean * mean).coerceAtLeast(0.0)
+        val stddev = kotlin.math.sqrt(variance)
+        val brightFrac = bright.toDouble() / n
+        var activeBands = 0
+        for (b in 1 until 16) {
+            if (bandBright[b] >= maxOf(8, bandTotal[b] / 200)) activeBands++
+        }
+        return FrameStats(mean, stddev, brightFrac, edges, activeBands)
     }
+
+    /**
+     * Only true blank / pure-color / black redacted frames are intercepted; dark UI with white text has high
+     * edge density and luminance variance even when overall bright fraction is ~1%.
+     */
+    fun isBlackOrRedactedFrame(stats: FrameStats): Boolean = stats.stddev < 3.0 || (stats.edgeCount < 320 && stats.brightFraction < 0.02)
 }
 
 /** Tracks IME-side privacy flags of the current input session for the accessibility screen assistant. */

@@ -115,13 +115,13 @@ class ScreenSafetyGateTest :
                 transportCalls shouldBe 1
             }
 
-            then("stride-sampled luminance catches black/redacted frames while normal frames pass") {
-                ScreenSafetyGate.isNearBlankOrRedactedLums(IntArray(1024) { 0 }) shouldBe true
-                val withStatusIcons = IntArray(1024) { i -> if (i % 40 == 0) 255 else 2 }
-                ScreenSafetyGate.isNearBlankOrRedactedLums(withStatusIcons) shouldBe true
-                ScreenSafetyGate.isNearBlankOrRedactedLums(IntArray(1024) { 220 }) shouldBe false
-                val darkThemeWithText = IntArray(1024) { i -> if (i % 3 == 0) 15 else 160 }
-                ScreenSafetyGate.isNearBlankOrRedactedLums(darkThemeWithText) shouldBe false
+            then("computeFrameStats catches solid black/white/gray frames while structured bright frames pass") {
+                val black = ScreenSafetyGate.computeFrameStats(IntArray(32 * 32) { 0 }, 32, 32)
+                ScreenSafetyGate.isBlackOrRedactedFrame(black) shouldBe true
+                val solidWhite = ScreenSafetyGate.computeFrameStats(IntArray(32 * 32) { 220 }, 32, 32)
+                ScreenSafetyGate.isBlackOrRedactedFrame(solidWhite) shouldBe true
+                val structured = ScreenSafetyGate.computeFrameStats(IntArray(32 * 32) { i -> if (i % 32 in 4..12) 240 else 10 }, 32, 32)
+                ScreenSafetyGate.isBlackOrRedactedFrame(structured) shouldBe false
             }
         }
     })

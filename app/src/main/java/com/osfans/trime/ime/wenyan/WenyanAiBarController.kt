@@ -13,7 +13,6 @@ import android.view.ViewGroup
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.TextView
-import androidx.core.view.isVisible
 import androidx.lifecycle.lifecycleScope
 import androidx.preference.PreferenceManager
 import com.osfans.trime.data.prefs.AppPrefs
@@ -32,7 +31,6 @@ import org.kodein.di.DIAware
 import org.kodein.di.instance
 import splitties.dimensions.dp
 
-/** Horizontal AI semantic candidate strip below inputBar for wenyan_poem schema. Local candidates stay in Rime bar. */
 class WenyanAiBarController(
     override val di: DI,
     private val service: TrimeInputMethodService,
@@ -51,22 +49,29 @@ class WenyanAiBarController(
         addView(container)
         setBackgroundColor(themeScope.colors.candidateBackground)
         visibility = View.GONE
-        setOnClickListener {
-            engine.cancelAll()
-            render(WenyanAiUiState.Idle)
-        }
     }
     val root: View get() = scrollView
 
     private var refreshJob: Job? = null
-    private var lastRawQuery = ""
     private val barHeightPx = service.dp(34)
+    private var localThemeRecs: List<String> = emptyList()
+    private var lastAiState: WenyanAiUiState = WenyanAiUiState.Idle
+    private var lastRenderedSignature: String = ""
+    private var lastResolvedQuery: String = ""
 
-    private val localCorpus: Set<String> by lazy {
+    private val dictText: String by lazy {
         runCatching {
             service.assets.open("shared/wenyan_poem.dict.yaml").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        }.map { WenyanAiResponseParser.parseLocalCorpusLines(it) }.getOrDefault(emptySet())
+        }.getOrDefault("")
     }
+    private val localCorpus: Set<String> by lazy { WenyanAiResponseParser.parseLocalCorpusLines(dictText) }
+    private val allPoemLines: List<String> by lazy {
+        dictText.lines().filter { l ->
+            val p = l.split("\t")
+            p.size >= 3 && (p[2].trim() == "100" || p[2].trim() == "85")
+        }.map { it.split("\t")[0].trim() }.distinct()
+    }
+    private val themeMap: Map<String, List<String>> by lazy { WenyanLocalThemeIndex.parseThemeMap(dictText) }
 
     private val engine: WenyanAiEngine = WenyanAiEngine(
         scope = service.lifecycleScope,
@@ -81,47 +86,90 @@ class WenyanAiBarController(
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == AppPrefs.Kimi.WENYAN_AI_ENABLED || key == AppPrefs.Kimi.WENYAN_AI_PROVIDER) {
             if (!AppPrefs.defaultInstance().kimi.wenyanAiEnabled.getValue()) {
-                lastRawQuery = ""
                 engine.cancelAll()
-            } else {
-                onRimeUpdate()
             }
+            onRimeUpdate()
         }
     }
 
     init {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
         service.lifecycleScope.launch {
-            engine.ui.collect { state -> render(state) }
+            engine.ui.collect { state ->
+                lastAiState = state
+                renderCombined()
+            }
         }
     }
+
+    private data class RimeSnapshot(
+        val schema: String,
+        val raw: String,
+        val cands: List<String>,
+        val preeditCjk: String?,
+    )
 
     fun onRimeUpdate() {
         refreshJob?.cancel()
         refreshJob = service.lifecycleScope.launch {
-            val prefsK = AppPrefs.defaultInstance().kimi
-            val pair = runCatching { rime.runOnReady { statusCached.schemaId to getRawInput() } }.getOrNull()
-            val schemaId = pair?.first.orEmpty()
-            if (schemaId != "wenyan_poem" || !prefsK.wenyanAiEnabled.getValue()) {
-                lastRawQuery = ""
+            val snapshot = runCatching {
+                rime.runOnReady {
+                    val schema = statusCached.schemaId
+                    val raw = if (schema == "wenyan_poem") getRawInput() else ""
+                    val cands: List<String> = if (schema == "wenyan_poem") runCatching { getCandidates(0, 5).map { it.text } }.getOrDefault(emptyList()) else emptyList()
+                    val preeditCjk: String? = if (schema == "wenyan_poem") {
+                        listOfNotNull(compositionCached.commitTextPreview, compositionCached.preedit).firstOrNull { WenyanLocalThemeIndex.hasCjk(it) }
+                    } else {
+                        null
+                    }
+                    RimeSnapshot(schema, raw, cands, preeditCjk)
+                }
+            }.getOrNull()
+
+            if (snapshot == null || snapshot.schema != "wenyan_poem") {
+                localThemeRecs = emptyList()
+                lastResolvedQuery = ""
                 engine.cancelAll()
+                renderCombined()
                 return@launch
             }
-            val raw = (pair?.second ?: "").trim()
-            if (raw.isEmpty()) {
-                lastRawQuery = ""
+            val raw = snapshot.raw
+            val cands = snapshot.cands
+            val preeditCjk = snapshot.preeditCjk
+            val firstChineseCandidate = cands.firstOrNull { WenyanLocalThemeIndex.isCleanChineseQuery(it) }
+            val resolved = WenyanLocalThemeIndex.resolveQuery(raw, preeditCjk, firstChineseCandidate, WenyanCommittedTopics.lastTopic)
+
+            val aiEnabled = AppPrefs.defaultInstance().kimi.wenyanAiEnabled.getValue()
+            if (resolved != null) {
+                lastResolvedQuery = resolved.first
+                localThemeRecs = WenyanLocalThemeIndex.recommendByQuery(themeMap, allPoemLines, resolved.first, maxItems = 3)
+                    .filter { it != resolved.first }
+                    .take(2)
+                if (aiEnabled) {
+                    engine.submit(resolved.first)
+                } else {
+                    if (lastAiState !is WenyanAiUiState.Idle) {
+                        engine.cancelAll()
+                        lastAiState = WenyanAiUiState.Idle
+                    }
+                }
+            } else {
+                localThemeRecs = emptyList()
+                lastResolvedQuery = ""
                 engine.cancelAll()
-                return@launch
+                lastAiState = WenyanAiUiState.Idle
             }
-            lastRawQuery = raw
-            engine.submit(raw)
+            renderCombined()
         }
     }
 
     fun onInputSessionEnded() {
         refreshJob?.cancel()
-        lastRawQuery = ""
+        localThemeRecs = emptyList()
+        lastResolvedQuery = ""
         engine.cancelAll()
+        lastAiState = WenyanAiUiState.Idle
+        renderCombined()
     }
 
     fun destroy() {
@@ -133,9 +181,7 @@ class WenyanAiBarController(
         val pId = AiProviderId.fromWire(AppPrefs.defaultInstance().kimi.wenyanAiProvider.getValue())
         val ep = ProviderEndpointResolver.resolve(service, pId, vision = false)
         val key = ep.apiKey
-        if (key.isNullOrBlank()) {
-            throw IllegalStateException("未配置 ${pId.displayName} API Key")
-        }
+        if (key.isNullOrBlank()) throw IllegalStateException("未配置 ${pId.displayName} API Key")
         val provider = AiProviders.create(pId)
         val request = AiChatRequest(
             model = ep.model,
@@ -150,82 +196,102 @@ class WenyanAiBarController(
         }
     }
 
-    private fun render(state: WenyanAiUiState) {
-        when (state) {
-            is WenyanAiUiState.Idle, is WenyanAiUiState.Loading -> {
-                container.removeAllViews()
-                scrollView.visibility = View.GONE
-                onBarHeightChanged(0)
-            }
+    private fun renderCombined() {
+        val aiItems = (lastAiState as? WenyanAiUiState.Ready)?.items.orEmpty()
+        val aiFailed = lastAiState is WenyanAiUiState.Failed
+        val sig = "$localThemeRecs|$aiItems|$aiFailed|$lastResolvedQuery"
+        if (sig == lastRenderedSignature) return
+        lastRenderedSignature = sig
 
-            is WenyanAiUiState.Failed -> {
-                container.removeAllViews()
-                val hint = TextView(service).apply {
-                    text = if (state.parseFailure) "AI返回异常·已回退本地典籍（点击隐藏）" else "AI暂不可用·本地典籍可用（点击隐藏）"
-                    textSize = 11f
-                    setTextColor(if (state.parseFailure) Color.rgb(0xB5, 0x2B, 0x1F) else themeScope.colors.commentTextColor)
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                }
-                container.addView(hint, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeightPx))
-                scrollView.visibility = View.VISIBLE
-                onBarHeightChanged(barHeightPx)
-            }
-
-            is WenyanAiUiState.Ready -> {
-                container.removeAllViews()
-                if (state.items.isEmpty()) {
-                    scrollView.visibility = View.GONE
-                    onBarHeightChanged(0)
-                    return
-                }
-                val lead = TextView(service).apply {
-                    text = "本地典籍见上:"
-                    textSize = 11f
-                    setTextColor(themeScope.colors.commentTextColor)
-                    gravity = android.view.Gravity.CENTER_VERTICAL
-                    setPadding(service.dp(4), 0, service.dp(4), 0)
-                }
-                container.addView(lead, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, barHeightPx))
-
-                state.items.forEach { item ->
-                    val chip = TextView(service).apply {
-                        text = "${item.uiTag}｜${item.text}"
-                        textSize = 11f
-                        maxLines = 1
-                        gravity = android.view.Gravity.CENTER
-                        setPadding(service.dp(8), 0, service.dp(8), 0)
-                        setTextColor(if (item.kind == WenyanAiKind.STYLE) Color.rgb(0x1B, 0x5E, 0x20) else themeScope.colors.keyTextColor)
-                        background = GradientDrawable().apply {
-                            cornerRadius = service.dp(6).toFloat()
-                            setColor(if (item.verifiedLocal && item.kind == WenyanAiKind.QUOTE) themeScope.colors.candidateBackground else themeScope.colors.hilitedCandidateBackColor)
-                            if (item.kind == WenyanAiKind.STYLE || !item.verifiedLocal) {
-                                setStroke(service.dp(1), themeScope.colors.commentTextColor)
-                            }
-                        }
-                        contentDescription = "${item.uiTag}，出处：${item.sourceLabel}，释义：${item.meaning}，正文：${item.text}"
-                        isClickable = true
-                        isFocusable = false
-                        setOnClickListener { commitAiItem(item) }
-                    }
-                    val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, service.dp(28)).apply {
-                        marginEnd = service.dp(6)
-                    }
-                    container.addView(chip, lp)
-                }
-                scrollView.visibility = View.VISIBLE
-                onBarHeightChanged(barHeightPx)
-            }
+        container.removeAllViews()
+        if (localThemeRecs.isEmpty() && aiItems.isEmpty() && !aiFailed) {
+            scrollView.visibility = View.GONE
+            onBarHeightChanged(0)
+            return
         }
+
+        for (poem in localThemeRecs) {
+            addChip(
+                tag = "本地推荐",
+                text = poem,
+                backgroundTint = themeScope.colors.candidateBackground,
+                textTint = themeScope.colors.keyTextColor,
+                border = true,
+                desc = "本地主题推荐诗句：$poem",
+            ) { commitItem(poem) }
+        }
+        for (item in aiItems) {
+            val bg = if (item.verifiedLocal && item.kind == WenyanAiKind.QUOTE) themeScope.colors.candidateBackground else themeScope.colors.hilitedCandidateBackColor
+            addChip(
+                tag = item.uiTag,
+                text = item.text,
+                backgroundTint = bg,
+                textTint = if (item.kind == WenyanAiKind.STYLE) Color.rgb(0x1B, 0x5E, 0x20) else themeScope.colors.keyTextColor,
+                border = item.kind == WenyanAiKind.STYLE || !item.verifiedLocal,
+                desc = "${item.uiTag}，出处：${item.sourceLabel}，正文：${item.text}",
+            ) { commitItem(item.text) }
+        }
+        if (aiFailed && aiItems.isEmpty()) {
+            val tv = TextView(service).apply {
+                text = "AI暂不可用·本地推荐可用"
+                textSize = 11f
+                setTextColor(themeScope.colors.commentTextColor)
+                gravity = android.view.Gravity.CENTER
+                setPadding(service.dp(4), 0, 0, 0)
+                isClickable = true
+                isFocusable = false
+                setOnClickListener {
+                    engine.cancelAll()
+                    lastAiState = WenyanAiUiState.Idle
+                    renderCombined()
+                }
+            }
+            container.addView(tv, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, service.dp(28)))
+        }
+        scrollView.visibility = View.VISIBLE
+        onBarHeightChanged(barHeightPx)
     }
 
-    private fun commitAiItem(item: WenyanAiCandidate) {
+    private fun addChip(
+        tag: String,
+        text: String,
+        backgroundTint: Int,
+        textTint: Int,
+        border: Boolean,
+        desc: String,
+        onClick: () -> Unit,
+    ) {
+        val chip = TextView(service).apply {
+            this.text = "$tag｜$text"
+            textSize = 11f
+            maxLines = 1
+            gravity = android.view.Gravity.CENTER
+            setPadding(service.dp(8), 0, service.dp(8), 0)
+            setTextColor(textTint)
+            background = GradientDrawable().apply {
+                cornerRadius = service.dp(6).toFloat()
+                setColor(backgroundTint)
+                if (border) setStroke(service.dp(1), themeScope.colors.commentTextColor)
+            }
+            contentDescription = desc
+            isClickable = true
+            isFocusable = false
+            setOnClickListener { onClick() }
+        }
+        container.addView(chip, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, service.dp(28)).apply { marginEnd = service.dp(6) })
+    }
+
+    private fun commitItem(text: String) {
         try {
             service.currentInputConnection?.setComposingText("", 1)
         } catch (_: Exception) {
         }
         service.postRimeJob { clearComposition() }
-        service.commitText(item.text)
+        service.commitText(text)
         engine.cancelAll()
-        render(WenyanAiUiState.Idle)
+        lastAiState = WenyanAiUiState.Idle
+        localThemeRecs = emptyList()
+        lastResolvedQuery = ""
+        renderCombined()
     }
 }

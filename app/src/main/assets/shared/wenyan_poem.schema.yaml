@@ -9,11 +9,11 @@
 schema:
   schema_id: wenyan_poem
   name: 文言诗句
-  version: "1.2"
+  version: "1.3"
   author:
     - Trime local MVP
   description: |
-    本地古文/诗句/主题词检索（输入诗句拼音或主题拼音，点候选上屏）；无匹配回退普通全拼。
+    自然码双拼古文/诗句/主题检索（本地词表全拼码经双拼 algebra 转换，点候选上屏；无匹配回退自然码双拼中文候选）。
 
 switches:
   - name: ascii_mode
@@ -47,41 +47,29 @@ menu:
   page_size: 5
 
 speller:
-  alphabet: zyxwvutsrqponmlkjihgfedcba
-  delimiter: " '"
-  algebra:
-    - erase/^hm$/
-    - erase/^m$/
-    - erase/^n$/
-    - erase/^ng$/
-    - abbrev/^([a-z]).+$/$1/
-    - abbrev/^([zcs]h).+$/$1/
-    - derive/^([nl])ve$/$1ue/
-    - derive/^([jqxy])u/$1v/
-    - derive/^([nl])ue$/$1ve/
-    - derive/^([jqxy])v/$1u/
-    - derive/([zcs])h(a|e|i|u|ai|ei|an|en|ou|uo|ua|un|ui|uan|uai|uang|ang|eng|ong)$/h$1$2/
-    - derive/([zcs])h([aeiu])$/$1$2h/
-    - derive/^([wghk])ai$/$1ia/
+  __include: double_pinyin.schema:/speller
 
 translator:
   dictionary: wenyan_poem
+  prism: wenyan_poem_dp
   enable_user_dict: false
   enable_sentence: false
   enable_word_completion: true
   initial_quality: 2.0
   preedit_format:
-    - xform/([jqxy])v/$1u/
+    __include: double_pinyin.schema:/translator/preedit_format
   comment_format:
     - xform/.*/本地典籍/
 
 pinyin_fallback:
   dictionary: rime_ice
+  # 复用已编译的 double_pinyin 棱镜（同为 rime_ice 词库、同一自然码 algebra），避免回退棱镜未生成
+  prism: double_pinyin
   enable_user_dict: false
   enable_word_completion: true
   initial_quality: 0.8
   preedit_format:
-    - xform/([jqxy])v/$1u/
+    __include: double_pinyin.schema:/translator/preedit_format
 
 punctuator:
   import_preset: symbols

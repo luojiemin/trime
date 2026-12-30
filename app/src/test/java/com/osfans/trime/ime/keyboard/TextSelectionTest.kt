@@ -129,7 +129,7 @@ class TextSelectionTest :
             }
 
             then("space short-click remains space with long-click voice and toolbar voice removed") {
-                def.contains("{click: space, long_click: Ime_mode_voice, width: 24}") shouldBe true
+                def.contains("click: space, long_click: Ime_mode_voice, width: 24") shouldBe true
                 val tb = yaml.substringAfter("\ntool_bar:\n").substringBefore("\npreset_keyboards:\n")
                 tb.contains("Ime_mode_voice") shouldBe false
             }

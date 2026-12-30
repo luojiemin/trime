@@ -158,7 +158,8 @@ class VoiceSessionLogicTest :
 
                 val yaml = File("src/main/assets/shared/trime.yaml").readText().replace("\r\n", "\n")
                 val def = yaml.substringAfter("\n  default:\n    name: 預設40鍵").substringBefore("\n  mini:")
-                def.contains("{click: space, long_click: Ime_mode_voice, width: 24}") shouldBe true
+                def.contains("click: space, long_click: Ime_mode_voice, width: 24") shouldBe true
+                def.contains("label_symbol: ic@microphone") shouldBe true
                 val tb = yaml.substringAfter("\ntool_bar:\n").substringBefore("\npreset_keyboards:\n")
                 tb.contains("Ime_mode_voice") shouldBe false
             }

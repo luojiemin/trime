@@ -29,28 +29,33 @@ class ScreenAssistTestActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Color.rgb(20, 60, 120)
 
+        val darkMode = intent.getBooleanExtra("dark_mode", false)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(48, 80, 48, 40)
-            setBackgroundColor(Color.rgb(248, 249, 252))
+            setBackgroundColor(if (darkMode) Color.rgb(0, 0, 0) else Color.rgb(248, 249, 252))
         }
 
         fun tv(text: String, sizeSp: Float, bold: Boolean = false) = TextView(this).apply {
             this.text = text
             textSize = sizeSp
-            setTextColor(Color.rgb(20, 30, 45))
+            setTextColor(if (darkMode) Color.WHITE else Color.rgb(20, 30, 45))
             if (bold) setTypeface(typeface, android.graphics.Typeface.BOLD)
             setPadding(0, 10, 0, 10)
         }
 
         root.addView(tv("ScreenAssistTestActivity 合成测试页", 22f, true))
         val marker = tv("NEBULA7391", 38f, true)
-        marker.setTextColor(Color.rgb(10, 60, 170))
+        marker.setTextColor(if (darkMode) Color.rgb(220, 230, 255) else Color.rgb(10, 60, 170))
         root.addView(marker)
         root.addView(tv("SYNTHETIC-MARKER-ALPHA-8842 屏幕合成样本", 20f, false))
 
         normalEdit = EditText(this).apply {
             setText("normal_text_123")
+            if (darkMode) {
+                setTextColor(Color.WHITE)
+                setBackgroundColor(Color.rgb(26, 26, 30))
+            }
             inputType = InputType.TYPE_CLASS_TEXT
             setTextSize(20f)
             isFocusable = true

@@ -491,11 +491,13 @@ class AppPrefs(
             const val ENABLED = "screen_assist_enabled"
             const val PROVIDER = "screen_ai_provider"
             const val BLACKLIST_EXTRA = "screen_assist_blacklist_extra"
+            const val DEFAULT_PROMPT = "screen_assist_prompt"
         }
 
         val enabled = bool(ENABLED, false)
         val provider = string(PROVIDER, "kimi")
         val blacklistExtra = string(BLACKLIST_EXTRA, "")
+        val defaultPrompt = string(DEFAULT_PROMPT, "解释一下")
     }
 
     class Voice(

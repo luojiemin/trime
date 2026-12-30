@@ -70,8 +70,8 @@ sealed interface WenyanAiUiState {
 
 object WenyanAiPrompt {
     val SYSTEM_PROMPT: String = """
-你是中国古典文学助手。用户输入的是一段汉语拼音（可能对应一个现代主题词、意境词或诗句读音）。
-请结合输入含义给出最相关的古文名句、诗句、典故表达或仿古创作表达。
+你是中国古典文学助手。用户输入的是一个中文主题词、意象词或短句（来自输入法当前中文候选、预编辑或用户刚提交的主题词），不是拼音字母。
+请围绕该中文主题或短句的含义，给出最相关的中文古诗名句、古文名句、典故表达或仿古短句。
 规则：
 1. 只输出一个 JSON 对象，不要 markdown 代码块标记，不要多余解释文字。
 2. JSON 格式严格为：{"items":[{"text":"正文","source":"出处","meaning":"简短释义","type":"quote|allusion|style"}]}
@@ -81,7 +81,7 @@ object WenyanAiPrompt {
    - 最多返回 5 条，按相关度排序，不要重复。
 """.trim()
 
-    fun userPrompt(query: String, maxItems: Int): String = "输入：$query\n请最多返回 ${maxItems.coerceIn(1, 8)} 条候选 JSON。"
+    fun userPrompt(query: String, maxItems: Int): String = "中文主题/短句：$query\n请围绕该中文主题或短句联想相关表达，最多返回 ${maxItems.coerceIn(1, 8)} 条候选 JSON。"
 }
 
 object WenyanAiResponseParser {

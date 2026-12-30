@@ -26,11 +26,13 @@ import com.osfans.trime.ime.ai.provider.AiChatProvider
 import com.osfans.trime.ime.ai.provider.AiChatRequest
 import com.osfans.trime.ime.ai.provider.AiProviderId
 import com.osfans.trime.ime.ai.provider.AiProviders
+import com.osfans.trime.ime.ai.provider.NetworkErrorSupport
 import com.osfans.trime.ime.ai.provider.ProviderEndpointResolver
 import com.osfans.trime.ime.ai.provider.completeText
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.kodein.di.DI
 import org.kodein.di.DIAware
@@ -78,6 +80,9 @@ class AiCardController(
     private var pendingToolSessionToken: String? = null
     private var inputSessionEpoch: Long = 0L
     private var toolConfirming: Boolean = false
+    private var lastOption: String = "ask"
+    private var showTechDetail: Boolean = false
+    private var lastFailureTechnical: String = ""
 
     init {
         val view = LayoutInflater.from(service).inflate(R.layout.kimi_ai_card, host, false)
@@ -125,6 +130,8 @@ class AiCardController(
     }
 
     fun start(option: String) {
+        lastOption = option
+        showTechDetail = false
         val mode = when {
             option.equals("ask", ignoreCase = true) -> AiActionMode.ASK
             option.equals("ob_tool", ignoreCase = true) || option.equals("ob", ignoreCase = true) -> AiActionMode.OB_TOOL
@@ -198,19 +205,39 @@ class AiCardController(
 
         activeJob = service.lifecycleScope.launch {
             try {
-                provider.streamChat(
-                    baseUrl = baseUrl,
-                    apiKey = apiKey,
-                    request = AiChatRequest(
-                        model = model,
-                        systemPrompt = systemPrompt,
-                        userText = userText,
-                        reasoningEffort = "low",
-                    ),
-                ).collect { event ->
-                    if (seq != requestSeq) return@collect
-                    val next = reducer.onEvent(event, System.currentTimeMillis())
-                    onStateUpdated(seq, mode, currentSnapshot, next)
+                var attempt = 0
+                while (true) {
+                    var shouldRetry = false
+                    provider.streamChat(
+                        baseUrl = baseUrl,
+                        apiKey = apiKey,
+                        request = AiChatRequest(
+                            model = model,
+                            systemPrompt = systemPrompt,
+                            userText = userText,
+                            reasoningEffort = "low",
+                        ),
+                    ).collect { event ->
+                        if (seq != requestSeq) return@collect
+                        if (event is KimiStreamEvent.Failure) {
+                            val isNet = NetworkErrorSupport.isNetworkOrDnsError(event.errorType, event.message)
+                            val hasTokens = (reducer.state as? AiStreamState.Streaming)?.text?.isNotEmpty() == true
+                            if (NetworkErrorSupport.shouldAutoRetry(isNet, hasTokens, attempt)) {
+                                shouldRetry = true
+                                return@collect
+                            }
+                        }
+                        val next = reducer.onEvent(event, System.currentTimeMillis())
+                        onStateUpdated(seq, mode, currentSnapshot, next)
+                    }
+                    if (shouldRetry && seq == requestSeq) {
+                        attempt++
+                        statusView.text = "网络未响应，正在自动重试（$attempt/${NetworkErrorSupport.MAX_AUTO_RETRIES}）…"
+                        titleView.text = "${mode.label} · 网络重试中"
+                        delay(NetworkErrorSupport.AUTO_RETRY_DELAY_MS)
+                        continue
+                    }
+                    break
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -521,6 +548,10 @@ class AiCardController(
 
     private fun renderState(state: AiStreamState, appliedNote: String?) {
         statusView.setTextColor(scope.colors.commentTextColor)
+        statusView.setOnClickListener(null)
+        if (state !is AiStreamState.Failed && actionMode != AiActionMode.OB_TOOL) {
+            appendButton.text = "追加"
+        }
         when (state) {
             is AiStreamState.Idle -> {
                 titleView.text = actionMode.label
@@ -568,12 +599,27 @@ class AiCardController(
             }
 
             is AiStreamState.Failed -> {
-                titleView.text = "${actionMode.label} · 调用失败"
-                val partialNote = if (state.partialText.isNotBlank()) "（另有未完成的中间文本 ${state.partialText.length} 字，未写入）" else ""
-                outputView.text = "错误类型：${state.errorType}\n${state.message}\n$partialNote"
-                statusView.text = (state.httpStatus?.let { "HTTP $it · " } ?: "") +
-                    "耗时 ${"%.2f".format(state.elapsedMs / 1000f)}s · 未改动原文"
-                setApplyButtonsEnabled(false, false)
+                val isNet = NetworkErrorSupport.isNetworkOrDnsError(state.errorType, state.message)
+                lastFailureTechnical = "${state.errorType}${state.httpStatus?.let { " (HTTP $it)" } ?: ""} · ${state.message}"
+                titleView.text = "${actionMode.label} · ${if (isNet) "网络连接失败" else "调用失败"}"
+                val partialNote = if (state.partialText.isNotBlank()) "\n（另有未完成中间文本 ${state.partialText.length} 字，未写入）" else ""
+                outputView.text = if (isNet) {
+                    NetworkErrorSupport.userFacingMessage(state.errorType, state.message, isVpnActive())
+                } else {
+                    "${state.message}$partialNote"
+                }
+                if (showTechDetail) {
+                    statusView.text = "技术详情：${lastFailureTechnical.take(140)}"
+                } else {
+                    statusView.text = "未改动原文 · 点下方「重试」重新请求（点此处看技术详情）"
+                    statusView.setTextColor(scope.colors.commentTextColor)
+                }
+                statusView.setOnClickListener {
+                    showTechDetail = !showTechDetail
+                    renderState(state, appliedNote = null)
+                }
+                setApplyButtonsEnabled(false, true)
+                appendButton.text = "重试"
                 cancelButton.text = "关闭"
             }
         }
@@ -652,6 +698,10 @@ class AiCardController(
     }
 
     private fun onManualAppend() {
+        if (reducer.state is AiStreamState.Failed) {
+            start(lastOption)
+            return
+        }
         val state = reducer.state as? AiStreamState.Succeeded ?: return
         if (applyGuard.applied) return
         val (ok, message) = inputTextController.applyAppend(state.text)
@@ -663,6 +713,11 @@ class AiCardController(
             updateButtonsAlpha()
         }
     }
+
+    private fun isVpnActive(): Boolean = runCatching {
+        val cm = service.getSystemService(android.content.Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) == true
+    }.getOrDefault(false)
 
     fun dismissCard() {
         requestSeq++

@@ -25,7 +25,11 @@ class SpaceVoiceLongPressTest :
                 val widths = mapOf("default" to 24, "qwerty0" to 30, "qwerty_" to 40, "qwerty" to 30)
                 for ((id, w) in widths) {
                     val block = blockOf(id)
-                    block.contains("- {click: space, long_click: Ime_mode_voice, width: $w}") shouldBe true
+                    block.contains("click: space, long_click: Ime_mode_voice, width: $w") shouldBe true
+                    block.contains("label_symbol: ic@microphone") shouldBe true
+                    // Bottom marquee bar covers bottom ~70px of space row; keep schema label above it with mic icon above label.
+                    block.contains("hint: \"\"") shouldBe true
+                    block.contains("key_text_offset_y: -10") shouldBe true
                 }
                 blockOf("code").contains("Ime_mode_voice") shouldBe false
             }

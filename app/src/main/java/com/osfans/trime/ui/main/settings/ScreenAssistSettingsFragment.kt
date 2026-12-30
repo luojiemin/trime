@@ -28,8 +28,8 @@ class ScreenAssistSettingsFragment : PaddingPreferenceFragment() {
             enabledPref = SwitchPreference(ctx).apply {
                 key = AppPrefs.ScreenAssist.ENABLED
                 isIconSpaceReserved = false
-                title = "启用屏幕助手悬浮球（本地预览后才外发）"
-                summary = "默认关闭。需先手动开启下方系统无障碍服务；悬浮球键盘收起也可点击。"
+                title = "启用屏幕助手悬浮球"
+                summary = "默认关闭。开启系统无障碍后显示可拖动的星芒图标悬浮球。"
                 setDefaultValue(false)
                 setOnPreferenceChangeListener { _, _ ->
                     view?.post { refreshServiceSummary() }
@@ -68,6 +68,18 @@ class ScreenAssistSettingsFragment : PaddingPreferenceFragment() {
             }.let(::addPreference)
 
             EditTextPreference(ctx).apply {
+                key = AppPrefs.ScreenAssist.DEFAULT_PROMPT
+                isIconSpaceReserved = false
+                title = "默认提示词"
+                summary = AppPrefs.defaultInstance().screenAssist.defaultPrompt.getValue()
+                dialogTitle = "默认提示词"
+                setOnPreferenceChangeListener { _, newVal ->
+                    summary = newVal?.toString()?.takeIf { it.isNotBlank() } ?: "解释一下"
+                    true
+                }
+            }.let(::addPreference)
+
+            EditTextPreference(ctx).apply {
                 key = AppPrefs.ScreenAssist.BLACKLIST_EXTRA
                 isIconSpaceReserved = false
                 title = "额外敏感应用黑名单（包名前缀，逗号分隔）"
@@ -83,12 +95,7 @@ class ScreenAssistSettingsFragment : PaddingPreferenceFragment() {
                 isIconSpaceReserved = false
                 isSelectable = false
                 title = "使用与安全说明"
-                summary = buildString {
-                    append("1. 开启上方开关与系统无障碍后，屏幕右侧边缘出现「屏AI」悬浮球（键盘收起也在）。\n")
-                    append("2. 点击悬浮球只采集一次当前窗口非密码节点摘要与一张压缩截图（内存压缩，最长边 1280px，不落外部相册），立即弹出本地预览面板。\n")
-                    append("3. 只有点击「确认发送」才会上传给所选模型；「取消丢弃」立即删除内存截图不上传；「复制结果」只写剪贴板，绝不自动点击或回填其他应用。\n")
-                    append("4. 密码输入框、密码节点（isPassword）、IME_FLAG_NO_PERSONALIZED_LEARNING、FLAG_SECURE/SECURE_WINDOW、敏感包黑名单、截屏限频均在联网前硬拦截。屏幕文字视为不可信资料防提示注入。")
-                }
+                summary = "开启总开关与系统无障碍后，屏幕边缘出现星芒悬浮球（可拖动、键盘收起可点）。\n点悬浮球弹出本地预览，可选「问屏幕」（截图+脱敏摘要）或「问文字」（只发你输入的问题），点「发送」才请求模型，「取消」不上传，「复制」只写剪贴板。\n密码框、FLAG_SECURE、敏感包黑名单与隐私标志均在联网前拦截。"
             }.let(::addPreference)
         }
         refreshServiceSummary()

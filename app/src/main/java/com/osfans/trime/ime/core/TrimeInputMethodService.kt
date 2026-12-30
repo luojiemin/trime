@@ -632,6 +632,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             ic.commitText(text, 1)
         }
         lastCommittedText = text
+        com.osfans.trime.ime.wenyan.WenyanCommittedTopics.recordCommitted(text)
         composingText = ""
         InputFeedbackManager.textCommitSpeak(text)
     }

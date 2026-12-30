@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+SPDX-FileCopyrightText: 2015 - 2026 Rime community
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#8B9DFF"
+        android:pathData="M11,4 C11.75,8.4 14.6,11.25 19,12 C14.6,12.75 11.75,15.6 11,20 C10.25,15.6 7.4,12.75 3,12 C7.4,11.25 10.25,8.4 11,4 Z" />
+    <path
+        android:fillColor="#67E8F9"
+        android:pathData="M19,2.2 C19.25,4.15 20.45,5.35 22.4,5.6 C20.45,5.85 19.25,7.05 19,9 C18.75,7.05 17.55,5.85 15.6,5.6 C17.55,5.35 18.75,4.15 19,2.2 Z" />
+</vector>

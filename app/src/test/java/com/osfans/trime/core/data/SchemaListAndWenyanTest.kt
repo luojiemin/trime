@@ -88,6 +88,8 @@ class SchemaListAndWenyanTest :
                 val fallback = schema.substringAfter("\npinyin_fallback:").substringBefore("\npunctuator:")
                 primary.contains("dictionary: wenyan_poem") shouldBe true
                 fallback.contains("dictionary: rime_ice") shouldBe true
+                fallback.contains("prism: double_pinyin") shouldBe true
+                schema.contains("__include: double_pinyin.schema:/speller") shouldBe true
                 // Simplified-only user schema list does not reference luna_pinyin_simp
                 SchemaListPolicy.SCHEMA_IDS.contains("luna_pinyin_simp") shouldBe false
             }
