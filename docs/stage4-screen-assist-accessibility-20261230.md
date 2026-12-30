@@ -26,7 +26,7 @@
 复用阶段 1 统一 Provider（`AiProviders.create(id).completeText` + `AiImagePart`）：设置可选 `kimi`（默认，Keystore 已存 Key）、`deepseek`（`deepseek-flash` 视觉默认模型）、`gemini`（`gemini-2.5-flash` 原生 `inline_data`）。Antigravity 未接入。
 
 ## 5. 测试与实测结果（最终阶段 4 APK sha256 `032a68d4…`）
-- 单元测试：新增 `ScreenSafetyGateTest`（黑名单、密码各变体、NO_PERSONALIZED_LEARNING、FLAG_SECURE/错误码、限频冷却、密码节点剔除、防注入分隔、假传输回调在拦截态 0 次调用/放行态 1 次、黑帧采样判定），全量单测 **475 项 0 失败**，`spotlessCheck` 与 `assembleDebug` 通过。
+- 单元测试：新增 `ScreenSafetyGateTest`（黑名单、密码各变体、NO_PERSONALIZED_LEARNING、FLAG_SECURE/错误码、限频冷却、密码节点剔除、防注入分隔、假传输回调在拦截态 0 次调用/放行态 1 次、黑帧采样判定），全量单测 **476 项 0 失败**，`spotlessCheck` 与 `assembleDebug` 通过。
 - 无障碍声明能力实测：`capabilities=129`（无手势位），`enabled_accessibility_services` 原有 `cn.zte.aigcinput` 服务完整保留未覆盖；测试结束恢复原字符串、原 `accessibility_enabled=1`，总开关恢复 `false`。
 - 合成测试页 `ScreenAssistTestActivity`（位于 `app/src/debug` **仅进 debug APK，release 不打包**；页面所有文字均为合成标识 `NEBULA7391`/`SYNTHETIC-MARKER-ALPHA-8842`/`normal_text_123`/合成密码值），红魔 `912530910A33` 实测：
   - 键盘收起态悬浮球可见可点；本地预览 `state=local_preview_ready`、`char_count=141`、截图约 51 KB、耗时约 67ms，`http_status=null`（确认前**零联网**）；面板摘要预览含正常文本而**不含密码字段值**；「取消丢弃」清零内存。
