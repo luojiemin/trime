@@ -203,7 +203,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             if (panelView == null || !promptSession.editing) return@Runnable
             target.requestFocus()
             inputMethodManager.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT)
-            if (!FloatingImeState.keyboardVisible && showKeyboardRetryCount < 3) {
+            if ((!FloatingImeState.keyboardVisible || !target.isFocused) && showKeyboardRetryCount < 5) {
                 showKeyboardRetryCount++
                 mainHandler.postDelayed(showKeyboardRunnable, 260L)
             }
@@ -1229,24 +1229,6 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         tabsBox.addView(tabTextView, LinearLayout.LayoutParams(dp(52), dp(28)))
         tabsBox.addView(tabHistoryView, LinearLayout.LayoutParams(dp(54), dp(28)))
         header.addView(tabsBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-
-        val exitB = TextView(this).apply {
-            text = "退出屏幕助手"
-            contentDescription = "screen_assist_exit_assistant"
-            textSize = 11f
-            gravity = Gravity.CENTER
-            isFocusable = false
-            isClickable = true
-            setTextColor(Color.rgb(255, 168, 158))
-            background = GradientDrawable().apply {
-                setColor(Color.rgb(66, 40, 44))
-                cornerRadius = dp(7).toFloat()
-            }
-            setPadding(dp(5), 0, dp(5), 0)
-            setOnClickListener { exitScreenAssistantCompletely("panel_button") }
-        }
-        exitAssistBtn = exitB
-        header.addView(exitB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply { marginStart = dp(5) })
         root.addView(header)
 
         val st = TextView(this).apply {
@@ -1440,17 +1422,20 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val exB = mkSmallChip("退出屏幕助手", "screen_assist_exit_assistant") { exitScreenAssistantCompletely("panel_button") }
+        exB.setTextColor(Color.rgb(255, 168, 158))
         val trBtn = mkSmallChip("翻译", "screen_assist_translate_tool") { startTranslateToolTurn() }
         val tgBtn = mkSmallChip(AiTranslatePolicy.chipLabel(AppPrefs.defaultInstance().kimi.translateTarget.getValue()), "screen_assist_translate_target") { cycleTranslateTarget() }
         val webBtn = mkSmallChip("读网页", "screen_assist_read_web") { toggleWebPanel() }
         val vaBtn = mkSmallChip("加入生词本", "screen_assist_vocab_add") { addScreenSelectionToVocab() }
         val voBtn = mkSmallChip("生词本", "screen_assist_vocab_open") { openVocabBookActivity() }
+        exitAssistBtn = exB
         translateToolBtn = trBtn
         translateTargetBtn = tgBtn
         readWebToolBtn = webBtn
         vocabAddBtn = vaBtn
         vocabOpenBtn = voBtn
-        for (chip in listOf(trBtn, tgBtn, webBtn, vaBtn, voBtn)) {
+        for (chip in listOf(exB, trBtn, tgBtn, webBtn, vaBtn, voBtn)) {
             toolsInner.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) })
         }
         val toolScroll = HorizontalScrollView(this).apply {
@@ -2081,6 +2066,8 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         }
         FloatingImeState.setScreenAssistSession(true, true)
         mainHandler.removeCallbacks(idleBubbleRunnable)
+        if (targetEdit !== questionEdit) questionEdit?.clearFocus()
+        if (targetEdit !== historySearchEdit) historySearchEdit?.clearFocus()
         targetEdit.requestFocus()
         targetEdit.setSelection(targetEdit.text.length)
         if (showKeyboard) scheduleShowKeyboardOnPrompt()
@@ -2281,6 +2268,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                 },
             )
             .put("webPanelOpen", webBox?.visibility == View.VISIBLE)
+            .put("webUrlFocused", webUrlEdit?.isFocused == true)
             .put("webPreviewText", webPreviewView?.text?.toString() ?: "")
             .put("webUrlText", webUrlEdit?.text?.toString() ?: "")
             .put("webFetchErrorCode", lastWebFetchErrorCode)
