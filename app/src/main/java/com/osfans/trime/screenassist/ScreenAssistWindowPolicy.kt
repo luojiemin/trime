@@ -91,11 +91,29 @@ object ScreenAssistWindowPolicy {
         }
 
         val best = if (valid.isEmpty()) {
-            candidates.maxByOrNull { it.rect.width * it.rect.height } ?: candidates.first()
+            val bestNonEmpty = candidates
+                .filter { it.rect.width >= 180 && it.rect.height >= 48 }
+                .maxWithOrNull(
+                    compareBy<Candidate>(
+                        { c -> minOf(c.rect.width, preferredW).toLong() * minOf(c.rect.height, req.preferredMaxH).toLong() },
+                        { c -> c.weight },
+                    ),
+                )
+            if (bestNonEmpty != null) {
+                bestNonEmpty
+            } else {
+                val fullW = (fullRight - fullLeft).coerceAtLeast(1)
+                val fullH = (regionBottom - regionTop).coerceAtLeast(1)
+                val fallbackW = preferredW.coerceAtMost(fullW).coerceAtLeast(minOf(fullW, req.minSideW).coerceAtLeast(1))
+                val fallbackH = minOf(fullH, req.preferredMaxH).coerceAtLeast(minOf(fullH, req.minRegionH).coerceAtLeast(1))
+                val fx = (fullLeft + (fullW - fallbackW) / 2).coerceIn(0, (req.screenW - fallbackW).coerceAtLeast(0))
+                val fy = regionTop.coerceIn(0, (req.screenH - fallbackH).coerceAtLeast(0))
+                return PolicyRect(fx, fy, fx + fallbackW, fy + fallbackH)
+            }
         } else {
             valid.maxWithOrNull(
                 compareBy<Candidate>(
-                    { c -> minOf(c.rect.width, preferredW) * minOf(c.rect.height, req.preferredMaxH) * c.weight },
+                    { c -> minOf(c.rect.width, preferredW).toLong() * minOf(c.rect.height, req.preferredMaxH).toLong() * c.weight.toLong() },
                     { c -> c.weight },
                 ),
             ) ?: candidates.first()
@@ -108,8 +126,8 @@ object ScreenAssistWindowPolicy {
             best.alignEnd -> (r.right - w).coerceAtLeast(r.left)
             best.centerH -> r.left + (r.width - w) / 2
             else -> r.left
-        }.coerceAtLeast(0)
-        val y = r.top.coerceAtLeast(0)
+        }.coerceIn(0, (req.screenW - w).coerceAtLeast(0))
+        val y = r.top.coerceIn(0, (req.screenH - h).coerceAtLeast(0))
         return PolicyRect(x, y, x + w, y + h)
     }
 }
@@ -144,9 +162,16 @@ object PromptSessionReducer {
 
     fun collapsed(state: PromptSessionState): PromptSessionState = if (state.panelOpen) state.copy(phase = PromptPhase.IDLE) else state
 
-    fun requestStarted(state: PromptSessionState): PromptSessionState = if (state.panelOpen) state.copy(requestInFlight = true) else state
+    fun requestStarted(state: PromptSessionState): PromptSessionState = if (state.panelOpen) state.copy(phase = PromptPhase.IDLE, requestInFlight = true) else state
 
-    fun requestFinished(state: PromptSessionState): PromptSessionState = state.copy(phase = if (state.panelOpen) PromptPhase.IDLE else PromptPhase.CLOSED, requestInFlight = false)
+    fun requestFinished(state: PromptSessionState): PromptSessionState {
+        val nextPhase = when {
+            !state.panelOpen -> PromptPhase.CLOSED
+            state.phase == PromptPhase.EDITING -> PromptPhase.EDITING
+            else -> PromptPhase.IDLE
+        }
+        return state.copy(phase = nextPhase, requestInFlight = false)
+    }
 
     fun closed(state: PromptSessionState): PromptSessionState = PromptSessionState(PromptPhase.CLOSED, requestInFlight = false, seq = state.seq + 1L)
 

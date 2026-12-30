@@ -48,10 +48,11 @@ object ObsidianRelativePath {
         template: String,
         timeMillis: Long = System.currentTimeMillis(),
         timeZone: TimeZone = TimeZone.getDefault(),
+        expandDate: Boolean = true,
     ): String {
         val trimmed = template.trim()
         validateSegments(trimmed)
-        val expanded = expandDatePlaceholders(trimmed, timeMillis, timeZone)
+        val expanded = if (expandDate) expandDatePlaceholders(trimmed, timeMillis, timeZone) else trimmed
         val segments = expanded.split("/").toMutableList()
         val fileName = segments.removeAt(segments.lastIndex)
         val withExt = if (fileName.endsWith(".md", ignoreCase = true)) fileName else "$fileName.md"

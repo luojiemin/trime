@@ -196,9 +196,16 @@ object ScreenPromptBuilder {
     const val START_MARK = "<<<UNTRUSTED_SCREEN_CONTENT"
     const val END_MARK = "UNTRUSTED_SCREEN_CONTENT>>>"
 
+    fun sanitizeUntrustedText(raw: String): String = raw
+        .replace(START_MARK, "[UNTRUSTED_MARK_ESCAPED]", ignoreCase = true)
+        .replace(END_MARK, "[UNTRUSTED_MARK_ESCAPED]", ignoreCase = true)
+        .replace("UNTRUSTED_SCREEN_CONTENT", "UNTRUSTED_CONTENT", ignoreCase = true)
+        .replace("用户问题：", "[屏幕文本-用户问题]：")
+        .replace("用户问题:", "[屏幕文本-用户问题]:")
+
     fun buildUserPayload(sanitizedScreenSummary: String, question: String): String = buildString {
         append(START_MARK).append('\n')
-        append(sanitizedScreenSummary.take(12_000))
+        append(sanitizeUntrustedText(sanitizedScreenSummary.take(12_000)))
         append('\n').append(END_MARK).append("\n\n")
         append("用户问题：").append(question.trim().ifBlank { "请简要描述画面内容" }.take(500))
     }

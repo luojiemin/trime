@@ -25,7 +25,7 @@ class ObsidianSafTodoSource(
     private val resolver: ContentResolver,
     private val prefs: AppPrefs.Obsidian,
 ) : TodoSource {
-    private val mutex = Mutex()
+    private val mutex: Mutex get() = sharedMutex
 
     private data class ChildDoc(
         val documentId: String,
@@ -98,18 +98,18 @@ class ObsidianSafTodoSource(
         .filter { !it.isDir && it.name.endsWith(".md", ignoreCase = true) }
         .sortedBy { it.name }
 
-    /** Pure read walk: never creates folders or files. */
+    /** Pure read walk: never creates folders or files. Case-insensitive to match Android SAF/FUSE and prevent snapshot bypass. */
     private fun findExistingDocument(tree: Uri, relPath: String): ChildDoc? {
         val segments = relPath.split("/")
         var currentDocId = DocumentsContract.getTreeDocumentId(tree)
         for ((index, seg) in segments.withIndex()) {
             val isLast = index == segments.lastIndex
-            val child = queryChildren(tree, currentDocId).firstOrNull { it.name == seg } ?: return null
+            val children = queryChildren(tree, currentDocId)
+            val child = matchChildSegment(children, seg, expectDir = !isLast) ?: return null
             if (!isLast) {
-                if (!child.isDir) return null
                 currentDocId = child.documentId
             } else {
-                return if (child.isDir) null else child
+                return child
             }
         }
         return null
@@ -121,8 +121,10 @@ class ObsidianSafTodoSource(
         for ((index, seg) in segments.withIndex()) {
             val isLast = index == segments.lastIndex
             val parentDocUri = docUri(tree, currentDocId)
+            val children = queryChildren(tree, currentDocId)
             if (!isLast) {
-                val existing = queryChildren(tree, currentDocId).firstOrNull { it.name == seg }
+                val existing = children.firstOrNull { it.name == seg }
+                    ?: children.firstOrNull { it.name.equals(seg, ignoreCase = true) }
                 if (existing != null) {
                     if (!existing.isDir) throw ObsidianVaultException("路径中的「$seg」不是文件夹")
                     currentDocId = existing.documentId
@@ -133,7 +135,7 @@ class ObsidianSafTodoSource(
                     currentDocId = newId
                 }
             } else {
-                val existingFile = queryChildren(tree, currentDocId).firstOrNull { !it.isDir && it.name.equals(seg, ignoreCase = true) }
+                val existingFile = matchChildSegment(children, seg, expectDir = false)
                 if (existingFile != null) return existingFile
                 val created = DocumentsContract.createDocument(resolver, parentDocUri, "text/markdown", seg)
                     ?: throw ObsidianVaultException("创建文件 $seg 失败")
@@ -150,7 +152,10 @@ class ObsidianSafTodoSource(
             val out = StringBuilder()
             val buf = CharArray(8192)
             var n = reader.read(buf)
-            while (n >= 0 && out.length < MAX_READ_CHARS) {
+            while (n >= 0) {
+                if (out.length + n > MAX_READ_CHARS) {
+                    throw ObsidianVaultException("文件超过 1MB 安全上限（>$MAX_READ_CHARS 字符），拒绝读写以防截断丢失内容")
+                }
                 out.append(buf, 0, n)
                 n = reader.read(buf)
             }
@@ -246,7 +251,7 @@ class ObsidianSafTodoSource(
     suspend fun readRelativeForPreview(relPath: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
         val tree = requireAuthorizedTree()
         val canonical = try {
-            ObsidianRelativePath.resolveRelativePath(relPath)
+            ObsidianRelativePath.resolveRelativePath(relPath, expandDate = false)
         } catch (e: ObsidianPathException) {
             throw ObsidianVaultException("相对路径不安全：${e.message}")
         }
@@ -261,7 +266,7 @@ class ObsidianSafTodoSource(
             if (plan.vaultTreeUri != prefs.treeUri.getValue()) throw ObsidianVaultException("目标 Vault 已变化，拒绝写入")
             val tree = requireAuthorizedTree()
             val canonical = try {
-                ObsidianRelativePath.resolveRelativePath(plan.relativePath)
+                ObsidianRelativePath.resolveRelativePath(plan.relativePath, expandDate = false)
             } catch (e: ObsidianPathException) {
                 throw ObsidianVaultException("相对路径不安全：${e.message}")
             }
@@ -269,15 +274,18 @@ class ObsidianSafTodoSource(
                 throw ObsidianVaultException("计划相对路径非规范 .md 路径，拒绝写入")
             }
             val existing = findExistingDocument(tree, canonical)
-            if (plan.fileExisted) {
+            val targetDoc = if (plan.fileExisted) {
                 if (existing == null || readText(existing.uri) != plan.beforeText) {
                     throw ObsidianVaultException("文件快照自预览后已变化或被删除，拒绝写入（请重新预览）")
                 }
-            } else if (existing != null) {
-                throw ObsidianVaultException("目标文件在预览后被外部创建，快照已变化，拒绝覆盖")
+                existing
+            } else {
+                if (existing != null) {
+                    throw ObsidianVaultException("目标文件在预览后被外部创建，快照已变化，拒绝覆盖")
+                }
+                findOrCreateDocument(tree, canonical)
             }
-            val doc = findOrCreateDocument(tree, canonical)
-            writeText(doc.uri, plan.afterText)
+            writeText(targetDoc.uri, plan.afterText)
         }
     }
 
@@ -290,5 +298,17 @@ class ObsidianSafTodoSource(
     companion object {
         private const val MAX_FILES_PER_PASS = 30
         private const val MAX_READ_CHARS = 1_000_000
+        internal val sharedMutex = Mutex()
+
+        internal fun <T> matchNameCaseInsensitive(
+            entries: List<T>,
+            targetName: String,
+            nameOf: (T) -> String,
+            isDirOf: (T) -> Boolean,
+            expectDir: Boolean,
+        ): T? = entries.firstOrNull { isDirOf(it) == expectDir && nameOf(it) == targetName }
+            ?: entries.firstOrNull { isDirOf(it) == expectDir && nameOf(it).equals(targetName, ignoreCase = true) }
+
+        private fun matchChildSegment(children: List<ChildDoc>, segment: String, expectDir: Boolean): ChildDoc? = matchNameCaseInsensitive(children, segment, { it.name }, { it.isDir }, expectDir)
     }
 }

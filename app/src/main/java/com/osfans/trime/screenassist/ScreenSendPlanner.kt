@@ -50,11 +50,13 @@ object ScreenSendPlanner {
         forceTextFromScreen: Boolean = false,
     ): ScreenSendPlan {
         if (mode == ScreenPanelMode.ASK_TEXT) {
+            // Owner policy #2: block everything (including ASK_TEXT) inside default or custom blacklisted apps or revoked accessibility.
             val netCheck = ScreenSafetyGate.decide(
                 ctx = ScreenSafetyGate.ContextSnapshot(
                     enabled = imageContext.enabled,
-                    accessibilityGranted = true,
+                    accessibilityGranted = imageContext.accessibilityGranted,
                     packageName = imageContext.packageName.ifBlank { "com.osfans.trime" },
+                    extraBlacklist = imageContext.extraBlacklist,
                 ),
                 nowMs = nowMs,
                 lastCaptureAtMs = lastNetworkSendAtMs,

@@ -16,6 +16,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Base64
 import android.view.Gravity
 import android.view.MotionEvent
@@ -574,7 +575,6 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         inFlightJob = null
         promptSession = PromptSessionReducer.closed(promptSession)
         FloatingImeState.setScreenAssistSession(false, false)
-        ScreenAssistImePrivacy.clear()
         clearCachedData()
         removePanelView()
         if (discard) writeDiag("cancelled_discarded", reason, 0, 0, null, 0L)
@@ -676,7 +676,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun captureScreenForPanel(forceNewCapture: Boolean) {
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val snap = readActiveAppWindow()
         cachedPkg = snap.pkg
         cachedInputType = snap.inputType
@@ -704,6 +704,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             minIntervalMs = 1_200L,
         )
         if (!preDecision.allowed) {
+            val isRateLimited = preDecision.code.startsWith("rate_limited")
             val plan = ScreenSendPlanner.plan(
                 mode = panelMode,
                 hasImage = false,
@@ -711,10 +712,11 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                 imageContext = buildGateContext(snap.pkg, snap.inputType, snap.focusedPassword, false, null),
                 nowMs = now,
                 lastNetworkSendAtMs = lastNetworkSendAtMs,
+                cooldownUntilMs = cooldownUntilMs,
             )
             currentPlan = plan.copy(
                 message = conciseMessageFor(preDecision.code, preDecision.message),
-                showTextFallback = plan.showTextFallback,
+                showTextFallback = if (isRateLimited) false else plan.showTextFallback,
             )
             if (panelView == null) showPanelUI() else updatePanelPositionForKeyboard()
             applyPlanToPanel(currentPlan!!, overrideMsg = conciseMessageFor(preDecision.code, preDecision.message))
@@ -738,49 +740,73 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             mainExecutor,
             object : TakeScreenshotCallback {
                 override fun onSuccess(result: ScreenshotResult) {
-                    try {
+                    val argb = try {
                         val hwBitmap = Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)
                         result.hardwareBuffer.close()
                         if (hwBitmap == null) {
                             onScreenshotResult(null, ScreenSafetyGate.SCREENSHOT_ERR_INTERNAL, 0L, seq)
                             return
                         }
-                        val argb = hwBitmap.copy(Bitmap.Config.ARGB_8888, false)
-                        hwBitmap.recycle()
-                        val scaled = scaleDown(argb, 1280)
-                        if (scaled !== argb) argb.recycle()
-                        val gridW = (scaled.width / 4).coerceAtLeast(8)
-                        val gridH = (scaled.height / 4).coerceAtLeast(8)
-                        val lums = IntArray(gridW * gridH)
-                        for (gy in 0 until gridH) {
-                            val py = (gy * 4).coerceIn(0, scaled.height - 1)
-                            for (gx in 0 until gridW) {
-                                val px = (gx * 4).coerceIn(0, scaled.width - 1)
-                                val c = scaled.getPixel(px, py)
-                                lums[gy * gridW + gx] = (Color.red(c) + Color.green(c) + Color.blue(c)) / 3
-                            }
-                        }
-                        val stats = ScreenSafetyGate.computeFrameStats(lums, gridW, gridH)
-                        if (ScreenSafetyGate.isBlackOrRedactedFrame(stats)) {
-                            scaled.recycle()
-                            onBlackOrRedactedFrame(seq, System.currentTimeMillis() - lastCaptureAtMs)
-                        } else {
-                            val thumb = Bitmap.createScaledBitmap(scaled, (scaled.width * 180 / scaled.height).coerceAtLeast(40), 180, true)
-                            val bos = ByteArrayOutputStream()
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 80, bos)
-                            val bytes = bos.toByteArray()
-                            scaled.recycle()
-                            onScreenshotResult(bytes, null, System.currentTimeMillis() - lastCaptureAtMs, seq, thumb)
-                        }
-                    } catch (e: Exception) {
+                        hwBitmap.copy(Bitmap.Config.ARGB_8888, false).also { hwBitmap.recycle() }
+                    } catch (_: Exception) {
+                        runCatching { result.hardwareBuffer.close() }
                         onScreenshotResult(null, ScreenSafetyGate.SCREENSHOT_ERR_INTERNAL, 0L, seq)
+                        return
+                    }
+                    if (argb == null) {
+                        onScreenshotResult(null, ScreenSafetyGate.SCREENSHOT_ERR_INTERNAL, 0L, seq)
+                        return
+                    }
+                    val capturedAt = lastCaptureAtMs
+                    serviceScope.launch(Dispatchers.Default) {
+                        try {
+                            val scaled = scaleDown(argb, 1280)
+                            if (scaled !== argb) argb.recycle()
+                            val sw = scaled.width
+                            val sh = scaled.height
+                            val pixels = IntArray(sw * sh)
+                            scaled.getPixels(pixels, 0, sw, 0, 0, sw, sh)
+                            val gridW = (sw / 4).coerceAtLeast(8)
+                            val gridH = (sh / 4).coerceAtLeast(8)
+                            val lums = IntArray(gridW * gridH)
+                            for (gy in 0 until gridH) {
+                                val py = (gy * 4).coerceIn(0, sh - 1)
+                                val rowOff = py * sw
+                                for (gx in 0 until gridW) {
+                                    val px = (gx * 4).coerceIn(0, sw - 1)
+                                    val c = pixels[rowOff + px]
+                                    lums[gy * gridW + gx] = (((c ushr 16) and 0xFF) + ((c ushr 8) and 0xFF) + (c and 0xFF)) / 3
+                                }
+                            }
+                            val stats = ScreenSafetyGate.computeFrameStats(lums, gridW, gridH)
+                            if (ScreenSafetyGate.isBlackOrRedactedFrame(stats)) {
+                                scaled.recycle()
+                                mainHandler.post { onBlackOrRedactedFrame(seq, SystemClock.elapsedRealtime() - capturedAt) }
+                            } else {
+                                val thumb = Bitmap.createScaledBitmap(scaled, (sw * 180 / sh).coerceAtLeast(40), 180, true)
+                                val bos = ByteArrayOutputStream()
+                                scaled.compress(Bitmap.CompressFormat.JPEG, 80, bos)
+                                val bytes = bos.toByteArray()
+                                scaled.recycle()
+                                mainHandler.post {
+                                    if (seq != captureSeq) {
+                                        thumb.recycle()
+                                    } else {
+                                        onScreenshotResult(bytes, null, SystemClock.elapsedRealtime() - capturedAt, seq, thumb)
+                                    }
+                                }
+                            }
+                        } catch (_: Exception) {
+                            runCatching { if (!argb.isRecycled) argb.recycle() }
+                            mainHandler.post { onScreenshotResult(null, ScreenSafetyGate.SCREENSHOT_ERR_INTERNAL, 0L, seq) }
+                        }
                     }
                 }
 
                 override fun onFailure(errorCode: Int) {
                     if (seq != captureSeq) return
                     if (errorCode == ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
-                        cooldownUntilMs = System.currentTimeMillis() + ScreenSafetyGate.INTERVAL_SHORT_COOLDOWN_MS
+                        cooldownUntilMs = SystemClock.elapsedRealtime() + ScreenSafetyGate.INTERVAL_SHORT_COOLDOWN_MS
                     }
                     onScreenshotResult(null, errorCode, 0L, seq)
                 }
@@ -826,7 +852,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
 
     private fun refreshPreviewState() {
         if (panelView == null) return
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val plan = ScreenSendPlanner.plan(
             mode = panelMode,
             hasImage = hasCachedImage(),
@@ -1132,7 +1158,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         if (promptSession.editing && activeEditSessionSeq != seq) {
             cancelPromptHideCheck()
             activeEditSessionSeq = seq
-            promptEditEnteredAtMs = System.currentTimeMillis()
+            promptEditEnteredAtMs = SystemClock.elapsedRealtime()
             promptKeyboardReadyToHideExit = false
             lastImeVisibleForPanel = FloatingImeState.keyboardVisible
             mainHandler.postDelayed(
@@ -1188,7 +1214,6 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             runCatching { windowManager.updateViewLayout(view, lp) }
         }
         FloatingImeState.setScreenAssistSession(true, false)
-        ScreenAssistImePrivacy.clear()
         if (wasEditing) {
             writeDiag("prompt_edit_exit", reason, questionEdit?.text?.length ?: 0, 0, null, 0L)
         }
@@ -1198,7 +1223,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
 
     private fun handlePanelImeVisibility(vis: Boolean, source: String): Boolean {
         if (panelView == null) return false
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         if (vis) {
             lastImeVisibleForPanel = true
             cancelPromptHideCheck()
@@ -1403,7 +1428,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         if (inFlightJob?.isActive == true) return
         val liveSnap = readActiveAppWindow()
         val hasImage = hasCachedImage()
-        val now = System.currentTimeMillis()
+        val now = SystemClock.elapsedRealtime()
         val gateCtx = buildGateContext(
             pkg = if (cachedPkg.isNotBlank()) cachedPkg else liveSnap.pkg,
             inputType = if (liveSnap.inputType != 0) liveSnap.inputType else cachedInputType,
@@ -1460,13 +1485,13 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         statusView?.text = "发送中…"
         statusView?.setTextColor(Color.rgb(255, 220, 130))
         writeDiag("sending", "in_flight", charCount, imageBytes?.size ?: 0, null, 0L, plan.kind)
-        promptSession = PromptSessionReducer.requestStarted(promptSession)
         exitPromptEditing(hideKeyboard = true, reason = "send_start")
+        promptSession = PromptSessionReducer.requestStarted(promptSession)
         scheduleBubbleIdleCollapse()
 
         val provider: AiChatProvider = providers.getOrPut(providerId) { AiProviders.create(providerId) }
         inFlightJob = serviceScope.launch {
-            val startedAt = System.currentTimeMillis()
+            val startedAt = SystemClock.elapsedRealtime()
             try {
                 val res = provider.completeText(
                     baseUrl = ep.baseUrl,
@@ -1483,13 +1508,13 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                 when (res) {
                     is AiCallResult.Success -> {
                         lastResultText = res.text
-                        statusView?.text = "已完成"
-                        statusView?.setTextColor(Color.rgb(123, 227, 168))
+                        statusView?.text = if (res.isTruncated) "已完成（输出达上限被截断：${res.finishReason}）" else "已完成"
+                        statusView?.setTextColor(if (res.isTruncated) Color.rgb(255, 200, 110) else Color.rgb(123, 227, 168))
                         resultView?.text = res.text
                         resultView?.visibility = View.VISIBLE
                         copyButton?.isEnabled = true
                         copyButton?.alpha = 1f
-                        writeDiag("success", "ok", charCount, imageBytes?.size ?: 0, res.httpStatus, res.elapsedMs, plan.kind)
+                        writeDiag(if (res.isTruncated) "success_truncated" else "success", res.finishReason ?: "ok", charCount, imageBytes?.size ?: 0, res.httpStatus, res.elapsedMs, plan.kind)
                         onPromptRequestSettled()
                     }
 
@@ -1503,7 +1528,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                         resultView?.visibility = View.VISIBLE
                         sendButton?.isEnabled = true
                         sendButton?.alpha = 1f
-                        writeDiag("error", res.errorType, charCount, imageBytes?.size ?: 0, res.httpStatus, System.currentTimeMillis() - startedAt, plan.kind)
+                        writeDiag("error", res.errorType, charCount, imageBytes?.size ?: 0, res.httpStatus, SystemClock.elapsedRealtime() - startedAt, plan.kind)
                         onPromptRequestSettled()
                     }
                 }
@@ -1516,7 +1541,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                 sendButton?.alpha = 1f
                 statusView?.text = "网络异常，请重试"
                 statusView?.setTextColor(Color.rgb(255, 145, 135))
-                writeDiag("error", e.javaClass.simpleName, charCount, imageBytes?.size ?: 0, null, System.currentTimeMillis() - startedAt, plan.kind)
+                writeDiag("error", e.javaClass.simpleName, charCount, imageBytes?.size ?: 0, null, SystemClock.elapsedRealtime() - startedAt, plan.kind)
                 onPromptRequestSettled()
             }
         }

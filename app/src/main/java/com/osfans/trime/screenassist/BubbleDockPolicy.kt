@@ -84,9 +84,10 @@ object BubbleDockPolicy {
         bottomMargin: Int,
     ): BubblePlacement {
         val safeSide = if (placement.side == SIDE_LEFT || placement.side == SIDE_RIGHT) placement.side else SIDE_NONE
-        val x = dockedX(safeSide, size, visibleW, screenW, placement.collapsed, placement.x)
+        val safeCollapsed = placement.collapsed && safeSide != SIDE_NONE
+        val x = dockedX(safeSide, size, visibleW, screenW, safeCollapsed, placement.x)
             .coerceIn(-(size - visibleW), (screenW - 1).coerceAtLeast(0))
         val y = clampY(placement.y, size, screenH, minTop, bottomMargin)
-        return placement.copy(x = x, y = y, side = safeSide)
+        return placement.copy(x = x, y = y, side = safeSide, collapsed = safeCollapsed)
     }
 }

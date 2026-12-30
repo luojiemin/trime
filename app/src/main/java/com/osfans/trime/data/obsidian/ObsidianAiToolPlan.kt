@@ -5,6 +5,7 @@
 
 package com.osfans.trime.data.obsidian
 
+import kotlinx.coroutines.CancellationException
 import java.security.MessageDigest
 import java.util.TimeZone
 
@@ -69,13 +70,13 @@ object ObsidianAiToolPlan {
         nowMs: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
     ): String {
-        val raw = when (req.tool) {
-            Tool.APPEND_INBOX_TODO -> inboxPath
-            Tool.APPEND_DAILY_NOTE -> dailyPath
-            Tool.TOGGLE_TODO -> req.relativePath.trim().ifBlank { inboxPath }
-            Tool.APPEND_MARKDOWN, Tool.CREATE_NOTE -> req.relativePath
+        val (raw, expandDate) = when (req.tool) {
+            Tool.APPEND_INBOX_TODO -> inboxPath to true
+            Tool.APPEND_DAILY_NOTE -> dailyPath to true
+            Tool.TOGGLE_TODO -> req.relativePath.trim().ifBlank { inboxPath } to false
+            Tool.APPEND_MARKDOWN, Tool.CREATE_NOTE -> req.relativePath to false
         }
-        return ObsidianRelativePath.resolveRelativePath(raw, nowMs, timeZone)
+        return ObsidianRelativePath.resolveRelativePath(raw, nowMs, timeZone, expandDate = expandDate)
     }
 
     fun buildPlan(
@@ -146,7 +147,7 @@ object ObsidianAiToolPlan {
                 previewSummary = "在 $rel 新建笔记（${req.text.length} 字符），不会覆盖已有非空文件"
             }
         }
-        val growthCap = if (req.tool == Tool.TOGGLE_TODO) 8 else limit + 16
+        val growthCap = if (req.tool == Tool.TOGGLE_TODO) 8 else limit * 2 + 16
         if (after.length > before.length + growthCap || after.length > 2_000_000) {
             return PlanResult.Refused("预计写入量超出上限")
         }
@@ -197,8 +198,10 @@ object ObsidianAiToolPlan {
         return if (lines.isEmpty()) "（内容无变化）" else lines.joinToString("\n") + if (lines.size >= maxLines) "\n…（差异过长已截断）" else ""
     }
 
+    private val processSalt: String = java.util.UUID.randomUUID().toString()
+
     fun userTokenFor(plan: Plan): String = sha256Hex(
-        "USER_CONFIRM:" + canonicalPayload(
+        "USER_CONFIRM:$processSalt:" + canonicalPayload(
             plan.vaultTreeUri,
             plan.tool,
             plan.relativePath,
@@ -235,9 +238,24 @@ object ObsidianAiToolPlan {
         .joinToString("") { "%02x".format(it) }
 }
 
-/** Tracks used plan IDs so each user confirmation executes at most once. */
-class ObsidianAiConfirmationLedger {
-    private val consumedPlanIds = mutableSetOf<String>()
+/** Tracks used plan IDs so each user confirmation executes at most once (bounded to prevent unbounded growth). */
+class ObsidianAiConfirmationLedger(
+    private val maxTrackedIds: Int = 512,
+) {
+    private val consumedPlanIds = LinkedHashMap<String, Long>()
+
+    private fun pruneExpired(nowMs: Long) {
+        val it = consumedPlanIds.entries.iterator()
+        while (it.hasNext()) {
+            if (it.next().value < nowMs) it.remove()
+        }
+        while (consumedPlanIds.size > maxTrackedIds) {
+            val eldest = consumedPlanIds.entries.firstOrNull()?.key ?: break
+            consumedPlanIds.remove(eldest)
+        }
+    }
+
+    fun trackedCount(): Int = synchronized(this) { consumedPlanIds.size }
 
     fun validateAndConsumeLocked(
         plan: ObsidianAiToolPlan.Plan,
@@ -247,6 +265,7 @@ class ObsidianAiConfirmationLedger {
         expectedSessionToken: String? = null,
         currentSessionToken: String? = expectedSessionToken,
     ): String? {
+        pruneExpired(nowMs)
         if (plan.vaultTreeUri != selectedVaultTreeUriNow) {
             return "预览后已切换 Vault，拒绝执行旧计划"
         }
@@ -262,7 +281,8 @@ class ObsidianAiConfirmationLedger {
         if (plan.planId in consumedPlanIds) {
             return "该确认已消费过，禁止重放执行"
         }
-        consumedPlanIds.add(plan.planId)
+        consumedPlanIds[plan.planId] = plan.expiresAtMs
+        pruneExpired(nowMs)
         return null
     }
 
@@ -302,6 +322,8 @@ class ObsidianAiConfirmationLedger {
         return try {
             executor(plan)
             ObsidianAiToolPlan.ExecutionResult.Executed(plan.planId)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             ObsidianAiToolPlan.ExecutionResult.Rejected("执行失败（未写入或写入被安全闸拒绝）：${e.message ?: e.javaClass.simpleName}")
         }

@@ -31,7 +31,8 @@ object MarkdownTodoParser {
             }
             if (inFence) continue
             val rawLine = rawPart.removeSuffix("\r")
-            val m = TODO_PATTERN.matchEntire(rawLine) ?: continue
+            val matchLine = if (index == 0) rawLine.removePrefix("\uFEFF") else rawLine
+            val m = TODO_PATTERN.matchEntire(matchLine) ?: continue
             val (check, body) = m.destructured.let { it.component3() to it.component4() }
             items.add(
                 TodoItem(
@@ -57,7 +58,8 @@ object MarkdownTodoParser {
         fun lineMatches(index: Int): Boolean {
             val part = parts.getOrNull(index) ?: return false
             val rawLine = part.removeSuffix("\r")
-            return rawLine == item.rawLine && TODO_PATTERN.matchEntire(rawLine) != null && !insideFence(parts, index)
+            val matchLine = if (index == 0) rawLine.removePrefix("\uFEFF") else rawLine
+            return rawLine == item.rawLine && TODO_PATTERN.matchEntire(matchLine) != null && !insideFence(parts, index)
         }
 
         val index = when {
@@ -107,7 +109,7 @@ object MarkdownTodoParser {
         val body = clean.replace("\n", eol)
         val sep = when {
             content.isEmpty() -> ""
-            content.endsWith("\n\n") -> ""
+            content.endsWith("$eol$eol") || content.endsWith("\n\n") -> ""
             content.endsWith("\n") -> eol
             else -> eol + eol
         }

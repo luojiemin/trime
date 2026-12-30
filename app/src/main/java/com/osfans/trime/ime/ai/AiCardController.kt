@@ -30,6 +30,7 @@ import com.osfans.trime.ime.ai.provider.NetworkErrorSupport
 import com.osfans.trime.ime.ai.provider.ProviderEndpointResolver
 import com.osfans.trime.ime.ai.provider.completeText
 import com.osfans.trime.ime.core.TrimeInputMethodService
+import com.osfans.trime.ime.input.InputPrivacyGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -148,6 +149,20 @@ class AiCardController(
         appendButton.isEnabled = false
         updateButtonsAlpha()
 
+        val privacyBlock = InputPrivacyGuard.blockReason(service.currentInputEditorInfo)
+        if (privacyBlock != null) {
+            reducer = KimiStreamReducer()
+            snapshot = null
+            titleView.text = "${mode.label} · 隐私保护拦截"
+            outputView.text = privacyBlock
+            statusView.text = "未读取输入框明文 · 未发起网络请求 · 未写入 Vault"
+            statusView.setTextColor(Color.rgb(0xB5, 0x2B, 0x1F))
+            cancelButton.text = "关闭"
+            cancelButton.isEnabled = true
+            updateButtonsAlpha()
+            return
+        }
+
         if (mode == AiActionMode.OB_TOOL) {
             toolConfirming = false
             replaceButton.text = "确认写入"
@@ -182,6 +197,7 @@ class AiCardController(
         val ep = ProviderEndpointResolver.resolve(service, providerId, vision = false)
         val apiKey = ep.apiKey
         if (apiKey.isNullOrBlank()) {
+            reducer = KimiStreamReducer()
             titleView.text = mode.label
             outputView.text = "尚未配置 ${providerId.displayName} API Key，请先打开主界面「Kimi AI settings」填写对应 Key"
             statusView.text = "未发起网络请求（provider=${providerId.displayName}，密钥不写入 APK 或日志）"
@@ -273,6 +289,18 @@ class AiCardController(
         replaceButton.isEnabled = false
         appendButton.isEnabled = false
         updateButtonsAlpha()
+
+        val privacyBlock = InputPrivacyGuard.blockReason(service.currentInputEditorInfo)
+        if (privacyBlock != null) {
+            titleView.text = "AI 写 Obsidian · 隐私保护拦截"
+            statusView.text = "未读取输入框明文 · 未写文件 · 未请求网络"
+            statusView.setTextColor(Color.rgb(0xB5, 0x2B, 0x1F))
+            outputView.text = privacyBlock
+            cancelButton.text = "关闭"
+            cancelButton.isEnabled = true
+            updateButtonsAlpha()
+            return
+        }
 
         val instruction = inputTextController.captureSnapshot()?.promptText()?.trim().orEmpty()
         val sessionTokenAtPreview = currentSessionToken()
@@ -540,10 +568,16 @@ class AiCardController(
         state: AiStreamState,
     ) {
         if (seq != requestSeq) return
-        renderState(state, appliedNote = null)
         if (state is AiStreamState.Succeeded && mode == AiActionMode.POLISH) {
-            applyReplaceInternal(state.text)
+            if (state.isTruncated) {
+                renderState(state, appliedNote = "输出达上限被截断（${state.finishReason}），未自动替换原文")
+            } else {
+                renderState(state, appliedNote = null)
+                applyReplaceInternal(state.text)
+            }
+            return
         }
+        renderState(state, appliedNote = null)
     }
 
     private fun renderState(state: AiStreamState, appliedNote: String?) {
@@ -574,17 +608,26 @@ class AiCardController(
             }
 
             is AiStreamState.Succeeded -> {
-                titleView.text = "${actionMode.label} · 已完成"
+                titleView.text = if (state.isTruncated) "${actionMode.label} · 输出被截断" else "${actionMode.label} · 已完成"
                 outputView.text = state.text
+                val truncNote = if (state.isTruncated && appliedNote == null) " · 达长度上限截断（${state.finishReason}）" else ""
                 statusView.text = "HTTP ${state.httpStatus} · provider=$activeProviderLabel · model=${state.model ?: "-"} · 耗时 ${"%.2f".format(state.elapsedMs / 1000f)}s" +
+                    truncNote +
                     (appliedNote?.let { " · $it" } ?: "")
+                if (state.isTruncated) {
+                    statusView.setTextColor(Color.rgb(0xB5, 0x2B, 0x1F))
+                }
                 setApplyButtonsEnabled(!applyGuard.applied, !applyGuard.applied)
                 cancelButton.text = "关闭"
             }
 
             is AiStreamState.EmptyResult -> {
-                titleView.text = "${actionMode.label} · 无正文"
-                outputView.text = "模型本轮未输出正文（可能仅包含思考内容），原文保持不变"
+                titleView.text = if (state.isTruncated) "${actionMode.label} · 长度截断无正文" else "${actionMode.label} · 无正文"
+                outputView.text = if (state.isTruncated) {
+                    "模型输出达到长度上限（${state.finishReason}）且未产生正文（可能被思考过程耗尽），原文保持不变"
+                } else {
+                    "模型本轮未输出正文（可能仅包含思考内容），原文保持不变"
+                }
                 statusView.text = "HTTP ${state.httpStatus} · model=${state.model ?: "-"} · 耗时 ${"%.2f".format(state.elapsedMs / 1000f)}s · 未改动原文"
                 setApplyButtonsEnabled(false, false)
                 cancelButton.text = "关闭"
