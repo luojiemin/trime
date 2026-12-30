@@ -135,4 +135,8 @@ object WenyanCommittedTopics {
             lastTopic = t
         }
     }
+
+    fun clear() {
+        lastTopic = ""
+    }
 }

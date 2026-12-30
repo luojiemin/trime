@@ -45,7 +45,10 @@ data class WenyanAiCandidate(
 
     val sourceLabel: String = when {
         kind == WenyanAiKind.STYLE -> "仿古/生成"
-        verifiedLocal -> source.ifBlank { "本地典籍已收录" }
+
+        // Owner policy #3: verified local corpus hits never trust model-supplied source strings.
+        verifiedLocal -> "本地典籍已收录"
+
         else -> "出处待核"
     }
 }
@@ -139,10 +142,7 @@ object WenyanAiResponseParser {
     fun isVerifiedInLocalCorpus(text: String, localCorpus: Set<String>): Boolean {
         val norm = normalize(text)
         if (norm.isEmpty()) return false
-        if (localCorpus.any { normalize(it) == norm }) return true
-        if (norm.length >= 4 && localCorpus.any { normalize(it).contains(norm) }) return true
-        if (norm.length >= 5 && localCorpus.any { norm.contains(normalize(it)) }) return true
-        return false
+        return localCorpus.any { normalize(it) == norm }
     }
 
     fun parseLocalCorpusLines(dictText: String): Set<String> {
@@ -203,6 +203,7 @@ class WenyanAiEngine(
             return
         }
         if (job?.isActive == true && activeQuery == query) return
+        if ((_ui.value as? WenyanAiUiState.Ready)?.query == query) return
         val myGen = ++generation
         job?.cancel()
         activeQuery = query
@@ -275,6 +276,6 @@ class WenyanAiEngine(
     private suspend fun isStillCurrent(myGen: Long): Boolean = currentCoroutineContext().isActive && myGen == generation
 
     companion object {
-        fun sanitizeQuery(raw: String): String = raw.trim().replace("'", "").filter { it.isLetter() }.take(48).lowercase()
+        fun sanitizeQuery(raw: String): String = raw.trim().replace("'", "").filter { it.isLetterOrDigit() }.take(48).lowercase()
     }
 }

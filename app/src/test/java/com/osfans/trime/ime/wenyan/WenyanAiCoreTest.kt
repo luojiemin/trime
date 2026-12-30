@@ -34,7 +34,8 @@ class WenyanAiCoreTest :
                 p1.size shouldBe 1
                 p1[0].uiTag shouldBe "AI引文"
                 p1[0].verifiedLocal shouldBe true
-                p1[0].sourceLabel shouldBe "李白《静夜思》"
+                // Owner policy #3: verified local match uses trusted local marker, ignoring model-supplied source
+                p1[0].sourceLabel shouldBe "本地典籍已收录"
 
                 val p2 = WenyanAiResponseParser.parse("```json\n$raw1\n```", 5, localCorpus)!!
                 p2 shouldBe p1

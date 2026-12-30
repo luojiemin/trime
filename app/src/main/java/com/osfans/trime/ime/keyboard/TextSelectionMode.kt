@@ -9,6 +9,7 @@ import android.view.KeyEvent
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import com.osfans.trime.ime.core.TrimeInputMethodService
+import java.text.BreakIterator
 
 object SelectionModeLogic {
     fun toggle(active: Boolean): Boolean = !active
@@ -38,17 +39,32 @@ object SelectionModeLogic {
     fun passesHardware(keyCode: Int): Boolean = isShiftKey(keyCode) || keyCode == KeyEvent.KEYCODE_BACK || keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT
 
     fun horizontalStep(pos: Int, text: CharSequence, left: Boolean): Int {
-        val p = pos.coerceIn(0, text.length)
-        if (left) {
+        val s = text.toString()
+        val p = pos.coerceIn(0, s.length)
+        if (s.isEmpty()) return 0
+        val bi = BreakIterator.getCharacterInstance()
+        bi.setText(s)
+        return if (left) {
             if (p <= 0) return 0
-            val prev = p - 1
-            if (prev > 0 && Character.isLowSurrogate(text[prev]) && Character.isHighSurrogate(text[prev - 1])) return prev - 1
-            return prev
+            val prev = bi.preceding(p)
+            if (prev == BreakIterator.DONE) 0 else prev
+        } else {
+            if (p >= s.length) return s.length
+            val next = bi.following(p)
+            if (next == BreakIterator.DONE) s.length else next
         }
-        if (p >= text.length) return text.length
-        val next = p + 1
-        if (next < text.length && Character.isHighSurrogate(text[p]) && Character.isLowSurrogate(text[next])) return p + 2
-        return next
+    }
+
+    private fun alignOffSurrogateMidpoint(s: String, pos: Int): Int {
+        val clamped = pos.coerceIn(0, s.length)
+        return if (clamped in 1 until s.length &&
+            Character.isLowSurrogate(s[clamped]) &&
+            Character.isHighSurrogate(s[clamped - 1])
+        ) {
+            clamped - 1
+        } else {
+            clamped
+        }
     }
 
     fun verticalStep(text: CharSequence, pos: Int, up: Boolean): Int {
@@ -58,17 +74,19 @@ object SelectionModeLogic {
         val col = (p - curStart).coerceAtLeast(0)
         if (up) {
             if (curStart <= 0 || s.lastIndexOf('\n', (p - 1).coerceAtLeast(0)) < 0) return p
-            val prevLineEnd = curStart - 1
-            val prevStart = if (prevLineEnd == 0) 0 else (s.lastIndexOf('\n', prevLineEnd - 1).let { if (it < 0) 0 else it + 1 })
+            var prevLineEnd = curStart - 1
+            if (prevLineEnd > 0 && s[prevLineEnd - 1] == '\r') prevLineEnd--
+            val prevStart = if (curStart - 1 == 0) 0 else (s.lastIndexOf('\n', curStart - 2).let { if (it < 0) 0 else it + 1 })
             val prevLen = (prevLineEnd - prevStart).coerceAtLeast(0)
-            return prevStart + col.coerceAtMost(prevLen)
+            return alignOffSurrogateMidpoint(s, prevStart + col.coerceAtMost(prevLen))
         } else {
             val curEndIdx = s.indexOf('\n', p)
             if (curEndIdx < 0) return p
             val nextStart = curEndIdx + 1
-            val nextEndIdx = s.indexOf('\n', nextStart).let { if (it < 0) s.length else it }
+            var nextEndIdx = s.indexOf('\n', nextStart).let { if (it < 0) s.length else it }
+            if (nextEndIdx > nextStart && s[nextEndIdx - 1] == '\r') nextEndIdx--
             val nextLen = (nextEndIdx - nextStart).coerceAtLeast(0)
-            return nextStart + col.coerceAtMost(nextLen)
+            return alignOffSurrogateMidpoint(s, nextStart + col.coerceAtMost(nextLen))
         }
     }
 }
@@ -115,8 +133,8 @@ object TextSelectionMode {
             null
         } ?: ""
         if (text.isEmpty()) return
-        val curAnchor = anchorPos ?: before.first.coerceIn(0, text.length)
-        val curActive = activePos ?: before.second.coerceIn(0, text.length)
+        val curAnchor = (anchorPos ?: before.first).coerceIn(0, text.length)
+        val curActive = (activePos ?: before.second).coerceIn(0, text.length)
         val newActive = when (dpadKeyCode) {
             KeyEvent.KEYCODE_DPAD_LEFT -> SelectionModeLogic.horizontalStep(curActive, text, true)
             KeyEvent.KEYCODE_DPAD_RIGHT -> SelectionModeLogic.horizontalStep(curActive, text, false)

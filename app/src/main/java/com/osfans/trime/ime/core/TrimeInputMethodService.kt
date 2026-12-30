@@ -747,7 +747,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             ic.commitText(text, 1)
         }
         lastCommittedText = text
-        com.osfans.trime.ime.wenyan.WenyanCommittedTopics.recordCommitted(text)
+        if (!com.osfans.trime.ime.input.InputPrivacyGuard.isSensitiveEditor(currentInputEditorInfo)) {
+            com.osfans.trime.ime.wenyan.WenyanCommittedTopics.recordCommitted(text)
+        }
         composingText = ""
         InputFeedbackManager.textCommitSpeak(text)
     }
@@ -1347,12 +1349,13 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         var targetX = floatPosX
         var targetY = floatPosY
         val measuredH = inputView?.height ?: 0
+        var resolvedNow = false
         if (floatDefaultYUnresolved) {
             floatDefaultResolveAttempts++
             if (measuredH > 0 && measuredH <= screenH - dpFloat(30)) {
                 targetY = (screenH - measuredH - dpFloat(10)).coerceAtLeast(safeTopInsetPx())
                 floatDefaultYUnresolved = false
-                persistFloatingPosition()
+                resolvedNow = true
             } else {
                 if (floatDefaultResolveAttempts < 15) {
                     floatingMainHandler.postDelayed(floatingGeometryRunnable, 120L)
@@ -1364,6 +1367,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         val clamped = FloatingKeyboardPolicy.clampPosition(targetX, targetY, floatW, contentH, screenW, screenH, safeTopInsetPx())
         floatPosX = clamped.x
         floatPosY = clamped.y
+        if (resolvedNow) {
+            persistFloatingPosition()
+        }
         val lp = win.attributes ?: return
         lp.width = floatW
         lp.height = WindowManager.LayoutParams.WRAP_CONTENT

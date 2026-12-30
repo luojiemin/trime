@@ -14,12 +14,15 @@ data class TextSnapshot(
     val selectionStart: Int,
     val selectionEnd: Int,
 ) {
-    fun hasValidSelection(): Boolean = selectionStart >= 0 &&
-        selectionEnd > selectionStart &&
-        selectionEnd <= fullText.length
+    private val normalizedStart: Int get() = minOf(selectionStart, selectionEnd)
+    private val normalizedEnd: Int get() = maxOf(selectionStart, selectionEnd)
+
+    fun hasValidSelection(): Boolean = normalizedStart >= 0 &&
+        normalizedEnd > normalizedStart &&
+        normalizedEnd <= fullText.length
 
     fun targetSpan(): Pair<Int, Int> = if (hasValidSelection()) {
-        selectionStart to selectionEnd
+        normalizedStart to normalizedEnd
     } else {
         0 to fullText.length
     }
@@ -90,12 +93,15 @@ class InputTextController(
         val et = ic.getExtractedText(ExtractedTextRequest().apply { token = 0 }, 0)
         if (et != null) {
             val text = et.text?.toString() ?: ""
-            return Triple(text, et.selectionStart, et.selectionEnd)
+            val lo = minOf(et.selectionStart, et.selectionEnd).coerceIn(0, text.length)
+            val hi = maxOf(et.selectionStart, et.selectionEnd).coerceIn(lo, text.length)
+            return Triple(text, lo, hi)
         }
         val before = ic.getTextBeforeCursor(65536, 0)?.toString() ?: return null
+        val selected = ic.getSelectedText(0)?.toString() ?: ""
         val after = ic.getTextAfterCursor(65536, 0)?.toString() ?: ""
-        val full = before + after
-        return Triple(full, before.length, before.length)
+        val full = before + selected + after
+        return Triple(full, before.length, before.length + selected.length)
     }
 
     fun captureSnapshot(): TextSnapshot? {
@@ -158,12 +164,12 @@ class InputTextController(
     }
 
     private fun InputConnection.execReplace(plan: TextEditPlan.Replace): Boolean {
-        setSelection(plan.start, plan.end)
+        if (!setSelection(plan.start, plan.end)) return false
         return commitText(plan.replacement, 1)
     }
 
     private fun InputConnection.execInsert(plan: TextEditPlan.Insert): Boolean {
-        setSelection(plan.position, plan.position)
+        if (!setSelection(plan.position, plan.position)) return false
         return commitText(plan.text, 1)
     }
 }

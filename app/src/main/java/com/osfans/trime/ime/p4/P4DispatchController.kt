@@ -14,6 +14,7 @@ import com.osfans.trime.data.obsidian.ObsidianSaveTarget
 import com.osfans.trime.data.obsidian.TodoRuntime
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.ime.core.TrimeInputMethodService
+import com.osfans.trime.ime.input.InputPrivacyGuard
 import kotlinx.coroutines.launch
 import org.kodein.di.DI
 import org.kodein.di.DIAware
@@ -47,6 +48,11 @@ class P4DispatchController(override val di: DI) : DIAware {
             ObsidianSaveTarget.INBOX_TODO -> "存待办"
             ObsidianSaveTarget.DAILY_NOTE -> "存日记"
         }
+        val privacyBlock = InputPrivacyGuard.blockReason(service.currentInputEditorInfo)
+        if (privacyBlock != null) {
+            TodoRuntime.setStatus("$label 已拦截：$privacyBlock", isError = true)
+            return
+        }
         val raw = readInputText()
         if (raw.isNullOrEmpty()) {
             TodoRuntime.setStatus("$label 失败：输入框没有可保存的文字", isError = true)
@@ -72,8 +78,8 @@ class P4DispatchController(override val di: DI) : DIAware {
         val ic = service.currentInputConnection ?: return null
         val et = ic.getExtractedText(ExtractedTextRequest().apply { token = 0 }, 0) ?: return null
         val full = et.text?.toString().orEmpty()
-        val start = et.selectionStart.coerceIn(0, full.length)
-        val end = et.selectionEnd.coerceIn(0, full.length)
-        return (if (end > start) full.substring(start, end) else full).trim().ifEmpty { null }
+        val lo = minOf(et.selectionStart, et.selectionEnd).coerceIn(0, full.length)
+        val hi = maxOf(et.selectionStart, et.selectionEnd).coerceIn(lo, full.length)
+        return (if (hi > lo) full.substring(lo, hi) else full).trim().ifEmpty { null }
     }
 }

@@ -53,6 +53,7 @@ class WenyanAiBarController(
     val root: View get() = scrollView
 
     private var refreshJob: Job? = null
+    private var collectJob: Job? = null
     private val barHeightPx = service.dp(34)
     private var localThemeRecs: List<String> = emptyList()
     private var lastAiState: WenyanAiUiState = WenyanAiUiState.Idle
@@ -85,6 +86,9 @@ class WenyanAiBarController(
 
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == AppPrefs.Kimi.WENYAN_AI_ENABLED || key == AppPrefs.Kimi.WENYAN_AI_PROVIDER) {
+            if (key == AppPrefs.Kimi.WENYAN_AI_PROVIDER) {
+                engine.clearCache()
+            }
             if (!AppPrefs.defaultInstance().kimi.wenyanAiEnabled.getValue()) {
                 engine.cancelAll()
             }
@@ -94,7 +98,7 @@ class WenyanAiBarController(
 
     init {
         prefs.registerOnSharedPreferenceChangeListener(prefListener)
-        service.lifecycleScope.launch {
+        collectJob = service.lifecycleScope.launch {
             engine.ui.collect { state ->
                 lastAiState = state
                 renderCombined()
@@ -167,12 +171,15 @@ class WenyanAiBarController(
         refreshJob?.cancel()
         localThemeRecs = emptyList()
         lastResolvedQuery = ""
+        WenyanCommittedTopics.clear()
         engine.cancelAll()
         lastAiState = WenyanAiUiState.Idle
         renderCombined()
     }
 
     fun destroy() {
+        collectJob?.cancel()
+        collectJob = null
         onInputSessionEnded()
         prefs.unregisterOnSharedPreferenceChangeListener(prefListener)
     }

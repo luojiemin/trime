@@ -71,11 +71,16 @@ object VoiceTextCleanup {
             }
         }
         return when {
+            res is AiCallResult.Success && res.isTruncated ->
+                CleanupOutcome(rawText, usedAi = false, statusNote = "语音整理达到长度上限被截断，已上屏原始结果")
+
             res is AiCallResult.Success && res.text.isNotBlank() -> {
                 val cleaned = res.text.trim()
                 val maxAllowed = rawText.length + maxOf(8, rawText.length / 4)
                 if (cleaned.length > maxAllowed) {
                     CleanupOutcome(rawText, usedAi = false, statusNote = "语音整理结果异常扩写，已上屏原始结果")
+                } else if (!preservesMeaning(rawText, cleaned)) {
+                    CleanupOutcome(rawText, usedAi = false, statusNote = "语音整理过度删改或偏离原意，已上屏原始结果")
                 } else {
                     CleanupOutcome(cleaned, usedAi = true, statusNote = "语音已轻度整理上屏")
                 }
@@ -87,5 +92,31 @@ object VoiceTextCleanup {
             else ->
                 CleanupOutcome(rawText, usedAi = false, statusNote = "语音整理失败，已上屏原始结果")
         }
+    }
+
+    /** Guards against catastrophic truncation or conversational replies that discard the dictation. */
+    private fun preservesMeaning(rawText: String, cleaned: String): Boolean {
+        val rawCore = rawText.filter { it.isLetterOrDigit() }.lowercase()
+        val cleanCore = cleaned.filter { it.isLetterOrDigit() }.lowercase()
+        if (rawCore.isEmpty()) return true
+        if (cleanCore.isEmpty()) return false
+        if (rawCore.length >= 10 && cleanCore.length < (rawCore.length * 0.55).toInt()) {
+            return false
+        }
+        if (rawCore.length >= 8) {
+            val rawCounts = mutableMapOf<Char, Int>()
+            for (c in rawCore) rawCounts[c] = (rawCounts[c] ?: 0) + 1
+            var matched = 0
+            for (c in cleanCore) {
+                val rem = rawCounts[c] ?: 0
+                if (rem > 0) {
+                    matched++
+                    rawCounts[c] = rem - 1
+                }
+            }
+            val recall = matched.toDouble() / rawCore.length.toDouble()
+            if (recall < 0.45) return false
+        }
+        return true
     }
 }

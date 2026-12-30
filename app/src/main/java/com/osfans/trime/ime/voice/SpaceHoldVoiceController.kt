@@ -34,6 +34,7 @@ import com.osfans.trime.ime.ai.provider.AiProviderId
 import com.osfans.trime.ime.ai.provider.AiProviders
 import com.osfans.trime.ime.ai.provider.ProviderEndpointResolver
 import com.osfans.trime.ime.core.TrimeInputMethodService
+import com.osfans.trime.ime.input.InputPrivacyGuard
 import com.osfans.trime.ime.keyboard.KeyView
 import com.osfans.trime.ui.voice.VoicePermissionActivity
 import kotlinx.coroutines.CancellationException
@@ -163,6 +164,7 @@ class SpaceHoldVoiceController(
     fun onSpaceReleaseBeforeThreshold(): Boolean = onSpaceUpInternal()
 
     private fun onSpaceUpInternal(): Boolean {
+        val prevPhase = state.phase
         val tr = SpaceHoldVoiceLogic.onSpaceUp(state)
         state = tr.state
         when (tr.action) {
@@ -177,13 +179,11 @@ class SpaceHoldVoiceController(
             }
 
             else -> {
-                if (tr.allowSpaceClick) {
-                    setOverlay(null)
-                } else if (tr.state.phase == HoldPhase.IDLE) {
-                    setOverlay(null)
-                } else {
-                    // Slide-cancelled: show brief 已取消 then restore label
+                if (prevPhase == HoldPhase.CANCELLED) {
+                    // Slide-cancelled: keep brief 已取消 indicator then restore label
                     mainHandler.postDelayed({ if (state.phase == HoldPhase.IDLE || state.phase == HoldPhase.CANCELLED) setOverlay(null) }, 900L)
+                } else if (tr.allowSpaceClick || tr.state.phase == HoldPhase.IDLE) {
+                    setOverlay(null)
                 }
             }
         }
@@ -243,6 +243,13 @@ class SpaceHoldVoiceController(
     }
 
     private fun stopCaptureAndWaitFinal(token: Long) {
+        if (!isLocalEngine() && InputPrivacyGuard.isSensitiveEditor(service.currentInputEditorInfo)) {
+            state = state.copy(phase = HoldPhase.CANCELLED, blockNextSpaceClick = true)
+            setOverlay(null)
+            keyboardStatus("密码/隐私框禁止系统云端语音识别（可切本地离线引擎且不走 AI 整理）", isError = true)
+            return
+        }
+
         if (isLocalEngine()) {
             runCatching { localEngine?.stop() }
         } else {
@@ -287,6 +294,13 @@ class SpaceHoldVoiceController(
                     keyboardStatus("权限申请界面无法打开：${e.message ?: e.javaClass.simpleName}", isError = true)
                 }
             }
+            return
+        }
+
+        if (!isLocalEngine() && InputPrivacyGuard.isSensitiveEditor(service.currentInputEditorInfo)) {
+            state = state.copy(phase = HoldPhase.CANCELLED, blockNextSpaceClick = true)
+            setOverlay(null)
+            keyboardStatus("密码/隐私框禁止系统云端语音识别（可切本地离线引擎且不走 AI 整理）", isError = true)
             return
         }
 
@@ -473,13 +487,14 @@ class SpaceHoldVoiceController(
             return
         }
 
-        val mode = prefs.aiFormat.getValue()
+        val sensitiveField = InputPrivacyGuard.isSensitiveEditor(service.currentInputEditorInfo)
+        val mode = if (sensitiveField) VoiceTextCleanup.OFF else prefs.aiFormat.getValue()
         if (mode != VoiceTextCleanup.LIGHT) {
             if (SpaceHoldVoiceLogic.canCommitFinal(state, token, tokenCounter) && fieldUnchanged()) {
                 service.commitText(rawText)
                 state = SpaceHoldState(phase = HoldPhase.IDLE, token = tokenCounter)
                 setOverlay(null)
-                keyboardStatus("语音结果已上屏")
+                keyboardStatus(if (sensitiveField) "隐私框离线语音已直出（未上传、未 AI 整理）" else "语音结果已上屏")
             } else {
                 state = SpaceHoldState(phase = HoldPhase.IDLE, token = tokenCounter)
                 setOverlay(null)

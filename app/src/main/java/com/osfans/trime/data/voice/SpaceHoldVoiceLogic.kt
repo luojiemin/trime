@@ -112,6 +112,8 @@ object SpaceHoldVoiceLogic {
             }
         }
 
+        HoldPhase.FINALIZING -> SpaceHoldTransition(s, HoldAction.NONE, allowSpaceClick = false)
+
         else -> SpaceHoldTransition(s.copy(phase = HoldPhase.IDLE), allowSpaceClick = false)
     }
 

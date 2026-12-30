@@ -144,12 +144,10 @@ class VoiceSessionLogicTest :
             }
         }
 
-        given("voice window wiring") {
-            then("entering voice via space long-press starts recognition immediately; toolbar voice removed") {
-                val src = File("src/main/java/com/osfans/trime/ime/mode/VoiceWindow.kt").readText().replace("\r\n", "\n")
-                val attachBody = src.substringAfter("override fun onAttached() {\n").substringBefore("\n    }")
-                attachBody.contains("requestOrStartRecognition()") shouldBe true
-                attachBody.contains("suppressAutoStartOnce") shouldBe true
+        given("in-place hold-space voice wiring and retirement of legacy VoiceWindow") {
+            then("legacy VoiceWindow and SherpaOnnxVoiceEngine are retired; SpaceHoldVoiceController is the sole voice path") {
+                File("src/main/java/com/osfans/trime/ime/mode/VoiceWindow.kt").exists() shouldBe false
+                File("src/main/java/com/osfans/trime/ime/voice/SherpaOnnxVoiceEngine.kt").exists() shouldBe false
 
                 val initial = VoiceSessionLogic.initial()
                 initial.stage shouldBe VoiceStage.IDLE
@@ -164,52 +162,24 @@ class VoiceSessionLogicTest :
                 ctrl.contains("VoiceWindow") shouldBe false
                 ctrl.contains("KeyboardMode.VOICE") shouldBe false
                 ctrl.contains("attachWindow") shouldBe false
+                val inputView = File("src/main/java/com/osfans/trime/ime/core/InputView.kt").readText()
+                inputView.contains("VoiceWindow") shouldBe false
                 val tb = yaml.substringAfter("\ntool_bar:\n").substringBefore("\npreset_keyboards:\n")
                 tb.contains("Ime_mode_voice") shouldBe false
             }
 
-            then("recognizer intent requests free form, partial results, zh-CN and EXTRA_LANGUAGE_PREFERENCES") {
-                val src = File("src/main/java/com/osfans/trime/ime/mode/VoiceWindow.kt").readText().replace("\r\n", "\n")
+            then("SpaceHoldVoiceController recognizer intent requests free form, partial results, primary language and EXTRA_LANGUAGE_PREFERENCES") {
+                val src = File("src/main/java/com/osfans/trime/ime/voice/SpaceHoldVoiceController.kt").readText().replace("\r\n", "\n")
                 src.contains("EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM") shouldBe true
                 src.contains("EXTRA_LANGUAGE_PREFERENCES") shouldBe true
                 src.contains("EXTRA_PARTIAL_RESULTS, true") shouldBe true
                 src.contains("EXTRA_LANGUAGE, spec.primaryLanguage") shouldBe true
             }
 
-            then("only user Start click permission flow resumes or shows denial after dialog rebind; cancel invalidates pending") {
-                val src = File("src/main/java/com/osfans/trime/ime/mode/VoiceWindow.kt").readText().replace("\r\n", "\n")
-                val callback = src.substringAfter("VoicePermissionActivity.pendingCallback = { granted ->").substringBefore("try {")
-                callback.contains("PendingAfterPermission.SHOW_ERROR") shouldBe true
-                callback.contains("PendingAfterPermission.RESUME_USER_START") shouldBe true
-                val callbackBody = callback + src.substringAfter("private fun scheduleAfterPermissionDialog(").substringBefore("fun handleStartInputResume()")
-                callbackBody.contains("scheduleAfterPermissionDialog(gen)") shouldBe true
-                src.substringAfter("private fun scheduleAfterPermissionDialog(").contains("outcome == PendingAfterPermission.RESUME_USER_START && hasRecordPermission()") shouldBe true
-                src.contains("fun handleStartInputResume(): Boolean") shouldBe true
-                src.contains("fun onInputSessionEnded()") shouldBe true
-                val inputView = File("src/main/java/com/osfans/trime/ime/core/InputView.kt").readText()
-                inputView.contains("if (!voiceWindow.handleStartInputResume())") shouldBe true
-                val cancelBody = src.substringAfter("private fun onCancelClicked() {\n").substringBefore("\n    }")
-                cancelBody.contains("pendingAfterPermission = null") shouldBe true
-                val detachBody = src.substringAfter("override fun onDetached()").substringBefore("override fun refreshColors()")
-                detachBody.contains("pendingCallback = null") shouldBe false
-                val onAttachedBody = src.substringAfter("override fun onAttached() {\n").substringBefore("\n    }")
-                onAttachedBody.contains("pendingAfterPermission") shouldBe false
-
-                // Hiding the input view while the permission dialog is on top must not cancel the pending result.
-                val sessionEndBody = src.substringAfter("fun onInputSessionEnded() {\n").substringBefore("\n    }")
-                sessionEndBody.contains("pendingAfterPermission") shouldBe false
-                sessionEndBody.contains("permissionFlowGeneration") shouldBe false
-                val schedBody = src.substringAfter("private fun scheduleAfterPermissionDialog(").substringBefore("fun handleStartInputResume()")
-                schedBody.contains("service.isInputViewShown") shouldBe true
-                schedBody.contains("attempt < 6") shouldBe true
-            }
-
-            then("leaving input session, detaching, and switching mode stop the recognizer") {
-                val src = File("src/main/java/com/osfans/trime/ime/mode/VoiceWindow.kt").readText().replace("\r\n", "\n")
-                src.contains("fun onInputSessionEnded()") shouldBe true
-                val detachBody = src.substringAfter("override fun onDetached()").substringBefore("override fun refreshColors()")
-                detachBody.contains("destroyRecognizer()") shouldBe true
-                detachBody.contains("onCancelRequested") shouldBe true
+            then("leaving input session and hiding IME window stop hold-space voice capture") {
+                val ctrl = File("src/main/java/com/osfans/trime/ime/voice/SpaceHoldVoiceController.kt").readText().replace("\r\n", "\n")
+                ctrl.contains("fun onInputSessionEnded()") shouldBe true
+                ctrl.contains("cancelCaptureEngines()") shouldBe true
                 val service = File("src/main/java/com/osfans/trime/ime/core/TrimeInputMethodService.kt").readText()
                 service.contains("onWindowHidden()") shouldBe true
                 service.substringAfter("override fun onFinishInputView").substringBefore("fun finishCompositionForTextEdit").contains("onInputSessionEnded()") shouldBe true

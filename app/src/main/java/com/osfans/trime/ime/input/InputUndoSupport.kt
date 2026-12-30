@@ -33,15 +33,15 @@ object InputUndoLogic {
     const val MAX_UNDO_TEXT_CHARS = 32768
 
     fun textAfterSpanEdit(fullText: String, start: Int, end: Int, replacement: String): String {
-        val s = start.coerceIn(0, fullText.length)
-        val e = end.coerceIn(s, fullText.length)
-        return fullText.substring(0, s) + replacement + fullText.substring(e)
+        val lo = minOf(start, end).coerceIn(0, fullText.length)
+        val hi = maxOf(start, end).coerceIn(lo, fullText.length)
+        return fullText.substring(0, lo) + replacement + fullText.substring(hi)
     }
 
     fun buildSnapshot(beforeText: String, selStart: Int, selEnd: Int, replacement: String, label: String): InputUndoSnapshot? {
         if (beforeText.length > MAX_UNDO_TEXT_CHARS) return null
-        val s = selStart.coerceIn(0, beforeText.length)
-        val e = selEnd.coerceIn(s, beforeText.length)
+        val s = minOf(selStart, selEnd).coerceIn(0, beforeText.length)
+        val e = maxOf(selStart, selEnd).coerceIn(s, beforeText.length)
         val after = textAfterSpanEdit(beforeText, s, e, replacement)
         if (after == beforeText || after.length > MAX_UNDO_TEXT_CHARS) return null
         return InputUndoSnapshot(beforeText, s, e, after, label)
@@ -116,11 +116,14 @@ class AndroidUndoHost(
             val et = conn.getExtractedText(ExtractedTextRequest(), 0)
             if (et != null) {
                 val t = et.text?.toString() ?: ""
-                Triple(t, et.selectionStart.coerceIn(0, t.length), et.selectionEnd.coerceIn(0, t.length))
+                val lo = minOf(et.selectionStart, et.selectionEnd).coerceIn(0, t.length)
+                val hi = maxOf(et.selectionStart, et.selectionEnd).coerceIn(lo, t.length)
+                Triple(t, lo, hi)
             } else {
                 val before = conn.getTextBeforeCursor(InputUndoLogic.MAX_UNDO_TEXT_CHARS, 0)?.toString() ?: return null
+                val selected = conn.getSelectedText(0)?.toString() ?: ""
                 val after = conn.getTextAfterCursor(InputUndoLogic.MAX_UNDO_TEXT_CHARS, 0)?.toString() ?: ""
-                Triple(before + after, before.length, before.length)
+                Triple(before + selected + after, before.length, before.length + selected.length)
             }
         }.getOrNull()
     }

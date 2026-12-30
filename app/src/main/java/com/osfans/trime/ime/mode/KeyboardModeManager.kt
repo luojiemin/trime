@@ -26,7 +26,6 @@ class KeyboardModeManager(override val di: DI) :
     private val windowManager: BoardWindowManager by instance()
     private val keyboardWindow: KeyboardWindow by instance()
     private val codeWindow: CodeWindow by instance()
-    private val voiceWindow: VoiceWindow by instance()
     private val todoWindow: TodoWindow by instance()
 
     private val stateMachine = KeyboardModeStateMachine()
@@ -36,14 +35,18 @@ class KeyboardModeManager(override val di: DI) :
     private var asciiModeBeforeCode: Boolean? = null
 
     fun switchTo(mode: KeyboardMode) {
-        if (mode != KeyboardMode.TYPING) TextSelectionMode.exit()
+        if (mode != KeyboardMode.TYPING) {
+            TextSelectionMode.exit()
+            service.ctrlKeyController.reset()
+        }
+        val effectiveMode = if (mode == KeyboardMode.VOICE) KeyboardMode.TYPING else mode
         val previous = stateMachine.currentMode.value
-        val window = windowFor(mode)
-        if (!stateMachine.switchTo(mode) && windowManager.isAttached(window)) {
+        val window = windowFor(effectiveMode)
+        if (!stateMachine.switchTo(effectiveMode) && windowManager.isAttached(window)) {
             return
         }
-        if (previous != mode) {
-            onModeChanged(previous, mode)
+        if (previous != effectiveMode) {
+            onModeChanged(previous, effectiveMode)
         }
         ContextCompat.getMainExecutor(service).execute {
             if (!windowManager.isAttached(window)) {
@@ -53,16 +56,14 @@ class KeyboardModeManager(override val di: DI) :
     }
 
     private fun windowFor(mode: KeyboardMode): BoardWindow = when (mode) {
-        KeyboardMode.TYPING -> keyboardWindow
+        KeyboardMode.TYPING, KeyboardMode.VOICE -> keyboardWindow
         KeyboardMode.CODE -> codeWindow
-        KeyboardMode.VOICE -> voiceWindow
         KeyboardMode.TODO -> todoWindow
     }
 
     private fun modeOfWindow(window: BoardWindow): KeyboardMode? = when (window) {
         is KeyboardWindow -> KeyboardMode.TYPING
         is CodeWindow -> KeyboardMode.CODE
-        is VoiceWindow -> KeyboardMode.VOICE
         is TodoWindow -> KeyboardMode.TODO
         else -> null
     }

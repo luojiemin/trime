@@ -112,11 +112,15 @@ class LocalMultiAsrEngine(
     private val mainHandler = Handler(Looper.getMainLooper())
     private val executor: ExecutorService = Executors.newSingleThreadExecutor { r -> Thread(r, "sherpa-multi-asr") }
 
+    private class CaptureSession(
+        val gen: Int,
+        val stopRequested: AtomicBoolean = AtomicBoolean(false),
+        val cancelRequested: AtomicBoolean = AtomicBoolean(false),
+    )
+
     @Volatile private var generation: Int = 0
 
-    @Volatile private var active: Boolean = false
-    private val stopRequested = AtomicBoolean(false)
-    private val cancelRequested = AtomicBoolean(false)
+    @Volatile private var currentSession: CaptureSession? = null
     private val sessionLock = Any()
     private var audioRecord: AudioRecord? = null
 
@@ -164,17 +168,16 @@ class LocalMultiAsrEngine(
     fun start() {
         stopInternal()
         val gen = ++generation
-        stopRequested.set(false)
-        cancelRequested.set(false)
-        active = true
+        val session = CaptureSession(gen)
+        currentSession = session
 
         executor.execute {
             var rec: AudioRecord? = null
             try {
+                if (gen != generation || session.cancelRequested.get()) return@execute
                 val status = LocalModelBundleStore.inspect(appContext, kind, verifyHash = true)
                 if (status !is AsrModelStatus.Ready) {
                     postIfCurrent(gen) {
-                        active = false
                         listener.onError("本地模型未就绪：${LocalModelBundleStore.statusSummary(kind, status)}。请在「设置 → 语音/语音识别」下载所选模型或切换模型/引擎。")
                     }
                     return@execute
@@ -182,7 +185,7 @@ class LocalMultiAsrEngine(
 
                 if (kind.isStreaming) {
                     val online = ensureOnlineRecognizer(gen) ?: return@execute
-                    if (gen != generation || cancelRequested.get()) return@execute
+                    if (gen != generation || session.cancelRequested.get()) return@execute
                     val stream = online.createStream("")
                     val minBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                     val created = AudioRecord(
@@ -198,7 +201,7 @@ class LocalMultiAsrEngine(
                         throw IllegalStateException("AudioRecord 初始化失败，请检查麦克风占用")
                     }
                     synchronized(sessionLock) {
-                        if (gen != generation || cancelRequested.get()) {
+                        if (gen != generation || session.cancelRequested.get()) {
                             runCatching { created.release() }
                             runCatching { stream.release() }
                             return@execute
@@ -214,28 +217,27 @@ class LocalMultiAsrEngine(
                     val chunk = ShortArray(1600)
                     val fbuf = FloatArray(1600)
                     var lastText = ""
-                    while (!stopRequested.get() && !cancelRequested.get() && gen == generation) {
+                    while (!session.stopRequested.get() && !session.cancelRequested.get() && gen == generation) {
                         val n = created.read(chunk, 0, chunk.size)
                         if (n > 0) {
                             for (i in 0 until n) fbuf[i] = chunk[i] / 32768.0f
                             stream.acceptWaveform(fbuf.copyOf(n), 16000)
                             while (online.isReady(stream)) online.decode(stream)
                             val t = online.getResult(stream).text.trim()
-                            if (t != lastText && t.isNotEmpty() && !stopRequested.get()) {
+                            if (t != lastText && t.isNotEmpty() && !session.stopRequested.get()) {
                                 lastText = t
                                 postIfCurrent(gen) { listener.onPartial(t) }
                             }
                         } else if (n < 0) {
-                            if (stopRequested.get() || cancelRequested.get()) break
+                            if (session.stopRequested.get() || session.cancelRequested.get()) break
                             throw IllegalStateException("麦克风读取错误 code=$n")
                         }
                     }
-                    if (!cancelRequested.get() && gen == generation) {
+                    if (!session.cancelRequested.get() && gen == generation) {
                         stream.inputFinished()
                         while (online.isReady(stream)) online.decode(stream)
                         val finalText = online.getResult(stream).text.trim()
                         postIfCurrent(gen) {
-                            active = false
                             listener.onFinal(finalText)
                         }
                     }
@@ -243,7 +245,7 @@ class LocalMultiAsrEngine(
                 } else {
                     // Offline SenseVoice Small: preload model first, then record PCM into bounded buffer; decode once on release.
                     val offline = ensureOfflineRecognizer(gen) ?: return@execute
-                    if (gen != generation || cancelRequested.get()) return@execute
+                    if (gen != generation || session.cancelRequested.get()) return@execute
                     val minBuf = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
                     val created = AudioRecord(
                         MediaRecorder.AudioSource.VOICE_RECOGNITION,
@@ -257,7 +259,7 @@ class LocalMultiAsrEngine(
                         throw IllegalStateException("AudioRecord 初始化失败，请检查麦克风占用")
                     }
                     synchronized(sessionLock) {
-                        if (gen != generation || cancelRequested.get()) {
+                        if (gen != generation || session.cancelRequested.get()) {
                             runCatching { created.release() }
                             return@execute
                         }
@@ -269,21 +271,23 @@ class LocalMultiAsrEngine(
                     val parts = mutableListOf<FloatArray>()
                     var total = 0
                     val chunk = ShortArray(1600)
-                    while (!stopRequested.get() && !cancelRequested.get() && gen == generation) {
+                    while (!session.stopRequested.get() && !session.cancelRequested.get() && gen == generation) {
                         val n = created.read(chunk, 0, chunk.size)
                         if (n > 0) {
-                            if (total + n <= MAX_CAPTURE_SAMPLES) {
-                                val f = FloatArray(n)
-                                for (i in 0 until n) f[i] = chunk[i] / 32768.0f
-                                parts.add(f)
-                                total += n
-                            }
+                            val remain = MAX_CAPTURE_SAMPLES - total
+                            if (remain <= 0) break
+                            val take = minOf(n, remain)
+                            val f = FloatArray(take)
+                            for (i in 0 until take) f[i] = chunk[i] / 32768.0f
+                            parts.add(f)
+                            total += take
+                            if (total >= MAX_CAPTURE_SAMPLES) break
                         } else if (n < 0) {
-                            if (stopRequested.get() || cancelRequested.get()) break
+                            if (session.stopRequested.get() || session.cancelRequested.get()) break
                             throw IllegalStateException("麦克风读取错误 code=$n")
                         }
                     }
-                    if (!cancelRequested.get() && gen == generation) {
+                    if (!session.cancelRequested.get() && gen == generation) {
                         val pcm = FloatArray(total)
                         var off = 0
                         for (p in parts) {
@@ -300,45 +304,53 @@ class LocalMultiAsrEngine(
                         runCatching { s.release() }
                         postIfCurrent(gen) { listener.onModelStateChanged("SenseVoiceSmall 解码完成（${dt}ms）") }
                         postIfCurrent(gen) {
-                            active = false
                             listener.onFinal(text)
                         }
                     }
                 }
             } catch (oom: OutOfMemoryError) {
                 postIfCurrent(gen) {
-                    active = false
                     listener.onError("本地模型内存不足（OutOfMemoryError），已停止收音")
                 }
             } catch (t: Throwable) {
-                if (!cancelRequested.get()) {
+                if (!session.cancelRequested.get()) {
                     postIfCurrent(gen) {
-                        active = false
                         listener.onError("本地离线识别失败：${t.message ?: t.javaClass.simpleName}")
                     }
                 }
             } finally {
-                synchronized(sessionLock) { audioRecord = null }
+                synchronized(sessionLock) {
+                    if (audioRecord === rec) audioRecord = null
+                }
                 runCatching { rec?.stop() }
                 runCatching { rec?.release() }
-                active = false
+                if (currentSession === session) {
+                    currentSession = null
+                }
             }
         }
     }
 
     fun stop() {
-        if (!active) return
-        stopRequested.set(true)
+        currentSession?.stopRequested?.set(true)
+        synchronized(sessionLock) {
+            runCatching { audioRecord?.stop() }
+        }
     }
 
     fun cancel() {
+        generation++
         stopInternal()
     }
 
     private fun stopInternal() {
-        cancelRequested.set(true)
-        stopRequested.set(true)
-        active = false
+        currentSession?.let { s ->
+            s.cancelRequested.set(true)
+            s.stopRequested.set(true)
+        }
+        synchronized(sessionLock) {
+            runCatching { audioRecord?.stop() }
+        }
     }
 
     fun release() {

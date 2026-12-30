@@ -50,7 +50,6 @@ import com.osfans.trime.ime.mode.CodeWindow
 import com.osfans.trime.ime.mode.KeyboardMode
 import com.osfans.trime.ime.mode.KeyboardModeManager
 import com.osfans.trime.ime.mode.TodoWindow
-import com.osfans.trime.ime.mode.VoiceWindow
 import com.osfans.trime.ime.p4.P4BottomBar
 import com.osfans.trime.ime.p4.P4DispatchController
 import com.osfans.trime.ime.popup.PopupDelegate
@@ -142,7 +141,6 @@ class InputView(
         bindSingleton { KeyboardWindow(di) }
         bindSingleton { LiquidWindow(di) }
         bindSingleton { CodeWindow(di) }
-        bindSingleton { VoiceWindow(di) }
         bindSingleton { TodoWindow(di) }
         bindSingleton { KeyboardModeManager(di) }
         bindSingleton { AiCardController(di, this@InputView) }
@@ -158,7 +156,6 @@ class InputView(
     private val keyboardWindow: KeyboardWindow by instance()
     private val liquidWindow: LiquidWindow by instance()
     private val codeWindow: CodeWindow by instance()
-    private val voiceWindow: VoiceWindow by instance()
     private val todoWindow: TodoWindow by instance()
     private val aiCardController: AiCardController by instance()
     private val p4DispatchController: P4DispatchController by instance()
@@ -375,7 +372,6 @@ class InputView(
         windowManager.cacheResidentWindow(keyboardWindow, createView = true)
         windowManager.cacheResidentWindow(liquidWindow)
         windowManager.cacheResidentWindow(codeWindow)
-        windowManager.cacheResidentWindow(voiceWindow)
         windowManager.cacheResidentWindow(todoWindow)
         // show KeyboardWindow by default
         windowManager.attachWindow(KeyboardWindow)
@@ -428,7 +424,7 @@ class InputView(
                         setOnClickListener { TextSelectionMode.exit() }
                     }.also { selectionBanner = it },
                     lParams(matchParent, dp(inputBar.themedHeight)) {
-                        topOfParent()
+                        below(floatingHeader)
                         centerHorizontally()
                     },
                 )
@@ -604,9 +600,7 @@ class InputView(
         if (!restarting) {
             TextSelectionMode.exit()
             aiCardController.onInputContextChanged()
-            if (!voiceWindow.handleStartInputResume()) {
-                windowManager.attachWindow(KeyboardWindow)
-            }
+            windowManager.attachWindow(KeyboardWindow)
         }
     }
 
@@ -617,7 +611,6 @@ class InputView(
     fun onInputSessionEnded() {
         com.osfans.trime.screenassist.ScreenAssistImePrivacy.clear()
         TextSelectionMode.exit()
-        voiceWindow.onInputSessionEnded()
         runCatching { service.spaceHoldVoice.onInputSessionEnded() }
         runCatching { service.ctrlKeyController.reset() }
         runCatching { wenyanAiBar.onInputSessionEnded() }
