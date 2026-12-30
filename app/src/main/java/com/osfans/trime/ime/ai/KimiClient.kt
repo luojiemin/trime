@@ -32,17 +32,25 @@ class KimiClient(
         apiKey: String,
         systemPrompt: String,
         userText: String,
+        reasoningEffort: String = "low",
+        maxTokens: Int? = null,
     ): Flow<KimiStreamEvent> = flow {
         if (apiKey.isBlank() || model.isBlank()) {
             emit(KimiStreamEvent.Failure(null, "config_missing", "API Key 或 model 未配置"))
             return@flow
         }
-        val body = KimiSseParser.buildRequestBody(
-            model = model,
-            systemPrompt = systemPrompt,
-            userText = userText,
-            reasoningEffort = "low",
-        )
+        val body = try {
+            KimiSseParser.buildRequestBody(
+                model = model,
+                systemPrompt = systemPrompt,
+                userText = userText,
+                reasoningEffort = reasoningEffort,
+                maxTokens = maxTokens,
+            )
+        } catch (e: Exception) {
+            emit(KimiStreamEvent.Failure(null, "invalid_request", sanitize(e.message, apiKey)))
+            return@flow
+        }
         val endpoint = KimiConfig.resolveEndpoint(baseUrl)
         val connection = try {
             URL(endpoint).openConnection() as HttpURLConnection

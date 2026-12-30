@@ -48,6 +48,8 @@ private data class KimiChatRequest(
     @SerialName("reasoning_effort")
     val reasoningEffort: String = "low",
     val stream: Boolean = true,
+    @SerialName("max_tokens")
+    val maxTokens: Int? = null,
 )
 
 data class ParsedSseLine(
@@ -62,6 +64,7 @@ data class ParsedSseLine(
 object KimiSseParser {
     private val requestJson = Json {
         encodeDefaults = true
+        explicitNulls = false
         ignoreUnknownKeys = true
     }
 
@@ -70,6 +73,7 @@ object KimiSseParser {
         systemPrompt: String,
         userText: String,
         reasoningEffort: String = "low",
+        maxTokens: Int? = null,
     ): String {
         require(model.isNotBlank()) { "Kimi model must be explicitly specified" }
         return requestJson.encodeToString(
@@ -79,8 +83,9 @@ object KimiSseParser {
                     KimiChatMessage(role = "system", content = systemPrompt),
                     KimiChatMessage(role = "user", content = userText),
                 ),
-                reasoningEffort = reasoningEffort,
+                reasoningEffort = reasoningEffort.ifBlank { "low" },
                 stream = true,
+                maxTokens = maxTokens,
             ),
         )
     }

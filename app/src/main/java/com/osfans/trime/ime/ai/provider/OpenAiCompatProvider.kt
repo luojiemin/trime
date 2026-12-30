@@ -46,7 +46,12 @@ class OpenAiCompatProvider(
             return@flow
         }
         val endpoint = endpointFor(baseUrl)
-        val body = OpenAiChatBodyBuilder.buildBody(id, request, stream = true)
+        val body = try {
+            OpenAiChatBodyBuilder.buildBody(id, request, stream = true)
+        } catch (e: Exception) {
+            emit(KimiStreamEvent.Failure(null, "invalid_request", sanitize(e.message, apiKey)))
+            return@flow
+        }
         val connection = try {
             connectionFactory(URL(endpoint))
         } catch (e: Exception) {
@@ -159,6 +164,8 @@ class KimiChatProviderAdapter(
             apiKey = apiKey,
             systemPrompt = request.systemPrompt,
             userText = request.userText,
+            reasoningEffort = request.reasoningEffort,
+            maxTokens = request.maxTokens,
         )
     } else {
         multimodal.streamChat(baseUrl, apiKey, request)

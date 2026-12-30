@@ -21,13 +21,19 @@ sealed interface AiStreamState {
         val model: String?,
         val httpStatus: Int,
         val elapsedMs: Long,
-    ) : AiStreamState
+        val finishReason: String? = null,
+    ) : AiStreamState {
+        val isTruncated: Boolean get() = KimiStreamReducer.isLengthTruncated(finishReason)
+    }
 
     data class EmptyResult(
         val model: String?,
         val httpStatus: Int,
         val elapsedMs: Long,
-    ) : AiStreamState
+        val finishReason: String? = null,
+    ) : AiStreamState {
+        val isTruncated: Boolean get() = KimiStreamReducer.isLengthTruncated(finishReason)
+    }
 
     data class Cancelled(
         val partialText: String,
@@ -101,6 +107,7 @@ class KimiStreamReducer(initial: AiStreamState = AiStreamState.Idle) {
                         model = event.model ?: current.model,
                         httpStatus = event.httpStatus,
                         elapsedMs = (nowMs - current.startedAtMs).coerceAtLeast(0L),
+                        finishReason = event.finishReason,
                     )
                 } else {
                     AiStreamState.Succeeded(
@@ -108,6 +115,7 @@ class KimiStreamReducer(initial: AiStreamState = AiStreamState.Idle) {
                         model = event.model ?: current.model,
                         httpStatus = event.httpStatus,
                         elapsedMs = (nowMs - current.startedAtMs).coerceAtLeast(0L),
+                        finishReason = event.finishReason,
                     )
                 }
             }
@@ -133,5 +141,10 @@ class KimiStreamReducer(initial: AiStreamState = AiStreamState.Idle) {
             )
         }
         return state
+    }
+
+    companion object {
+        fun isLengthTruncated(finishReason: String?): Boolean = finishReason.equals("length", ignoreCase = true) ||
+            finishReason.equals("MAX_TOKENS", ignoreCase = true)
     }
 }

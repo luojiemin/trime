@@ -6,6 +6,7 @@
 package com.osfans.trime.ime.ai.provider
 
 import com.osfans.trime.ime.ai.KimiStreamEvent
+import com.osfans.trime.ime.ai.KimiStreamReducer
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.collect
 
@@ -94,7 +95,10 @@ sealed interface AiCallResult {
         val httpStatus: Int,
         val model: String?,
         val elapsedMs: Long,
-    ) : AiCallResult
+        val finishReason: String? = null,
+    ) : AiCallResult {
+        val isTruncated: Boolean get() = KimiStreamReducer.isLengthTruncated(finishReason)
+    }
 
     data class Failure(
         val errorType: String,
@@ -113,6 +117,7 @@ suspend fun AiChatProvider.completeText(
     val text = StringBuilder()
     var status: Int? = null
     var model: String? = null
+    var finishReason: String? = null
     var failure: AiCallResult.Failure? = null
     streamChat(baseUrl, apiKey, request).collect { ev ->
         when (ev) {
@@ -123,6 +128,7 @@ suspend fun AiChatProvider.completeText(
             is KimiStreamEvent.Done -> {
                 status = ev.httpStatus
                 model = ev.model ?: model
+                finishReason = ev.finishReason ?: finishReason
             }
 
             is KimiStreamEvent.Failure -> {
@@ -132,8 +138,14 @@ suspend fun AiChatProvider.completeText(
     }
     failure?.let { return it }
     return if (text.isBlank()) {
-        AiCallResult.Failure("empty_result", "模型未返回正文内容", status, "")
+        val errCode = if (KimiStreamReducer.isLengthTruncated(finishReason)) "length_empty" else "empty_result"
+        val errMsg = if (KimiStreamReducer.isLengthTruncated(finishReason)) {
+            "输出达到长度上限但正文为空（finish_reason=$finishReason）"
+        } else {
+            "模型未返回正文内容"
+        }
+        AiCallResult.Failure(errCode, errMsg, status, "")
     } else {
-        AiCallResult.Success(text.toString(), status ?: 200, model, System.currentTimeMillis() - started)
+        AiCallResult.Success(text.toString(), status ?: 200, model, System.currentTimeMillis() - started, finishReason)
     }
 }

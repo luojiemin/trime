@@ -103,6 +103,8 @@ object GeminiBodyBuilder {
 }
 
 object GeminiResponseParser {
+    private val BLOCKED_FINISH_REASONS = setOf("SAFETY", "RECITATION", "PROHIBITED_CONTENT", "BLOCKLIST")
+
     private val json = Json {
         ignoreUnknownKeys = true
         isLenient = true
@@ -153,6 +155,10 @@ object GeminiResponseParser {
                         }
                     }
                 }
+            }
+            if (errorType == null && deltas.isEmpty() && finishReason in BLOCKED_FINISH_REASONS) {
+                errorType = "finish_blocked"
+                errorMessage = "内容被 Gemini 安全策略拦截（$finishReason）"
             }
             if (errorType != null) {
                 ParsedSseLine(errorType = errorType, errorMessage = errorMessage)

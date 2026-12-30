@@ -36,7 +36,12 @@ class GeminiChatProvider(
             return@flow
         }
         val endpoint = GeminiBodyBuilder.endpoint(baseUrl, request.model)
-        val body = GeminiBodyBuilder.buildBody(request)
+        val body = try {
+            GeminiBodyBuilder.buildBody(request)
+        } catch (e: Exception) {
+            emit(KimiStreamEvent.Failure(null, "invalid_request", sanitize(e.message, apiKey)))
+            return@flow
+        }
         val connection = try {
             connectionFactory(URL(endpoint))
         } catch (e: Exception) {
@@ -94,7 +99,7 @@ class GeminiChatProvider(
                         break
                     }
                     if (parsed.finishReason != null) {
-                        // Keep reading until stream end or DONE, but track finish reason on Done below.
+                        // Stream finished with an explicit Gemini finishReason (STOP / MAX_TOKENS / etc.).
                         emit(KimiStreamEvent.Done(status, reportedModel, parsed.finishReason))
                         terminalSent = true
                         break
