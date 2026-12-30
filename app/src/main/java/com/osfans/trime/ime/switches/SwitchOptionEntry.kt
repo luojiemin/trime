@@ -22,6 +22,7 @@ sealed class SwitchOptionEntry(
             ThemeList,
             SymbolsKeyboard,
             NumberKeyboard,
+            FloatingKeyboard,
         }
     }
 

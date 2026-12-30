@@ -7,6 +7,7 @@ package com.osfans.trime.ime.core
 
 import android.annotation.SuppressLint
 import android.app.Dialog
+import android.content.Context
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
@@ -14,14 +15,18 @@ import android.graphics.RectF
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.text.InputType
+import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.CursorAnchorInfo
 import android.view.inputmethod.EditorInfo
@@ -29,9 +34,12 @@ import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InlineSuggestionsRequest
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.annotation.Keep
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.core.KeyModifiers
@@ -48,6 +56,9 @@ import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.composition.CandidatesView
+import com.osfans.trime.ime.floating.FloatingImeState
+import com.osfans.trime.ime.floating.FloatingKeyboardPolicy
+import com.osfans.trime.ime.floating.PolicyRect
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
 import com.osfans.trime.ime.keyboard.SelectionModeLogic
 import com.osfans.trime.ime.keyboard.TextSelectionMode
@@ -93,6 +104,47 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     private val rimeIntentReceiver = RimeIntentReceiver()
 
     private var lastCommittedText: String = ""
+
+    private val floatingMainHandler = Handler(Looper.getMainLooper())
+    private val systemWindowManager: WindowManager by lazy { getSystemService(Context.WINDOW_SERVICE) as WindowManager }
+    private var floatingModeActive = false
+    private var floatingSessionOverride: Boolean? = null
+    private var floatPosX = 0
+    private var floatPosY = 0
+    private var floatPosConfigKey: String? = null
+    private var floatDefaultYUnresolved = false
+    private var floatDefaultResolveAttempts = 0
+    private var savedImeFlags = 0
+    private var savedImeGravity = Gravity.BOTTOM
+    private var savedImeSoftInputMode = 0
+    private var savedImeFitInsetsTypes: Int? = null
+    private var lastBridgePanelOpen = false
+    private var lastBridgeEditing = false
+    private var lastBridgeImmersiveHint: Boolean? = null
+    private var lastFloatingImmersiveState: Boolean? = null
+
+    private val floatingApplyRunnable = Runnable { applyFloatingWindowMode(force = true) }
+    private val floatingGeometryRunnable = Runnable {
+        reclampFloatingWindowAfterMeasure()
+        publishKeyboardGeometry()
+    }
+    private val floatingBridgeListener: () -> Unit = {
+        if (FloatingImeState.screenAssistPanelOpen != lastBridgePanelOpen ||
+            FloatingImeState.screenAssistEditing != lastBridgeEditing ||
+            FloatingImeState.hostImmersiveHint != lastBridgeImmersiveHint
+        ) {
+            lastBridgePanelOpen = FloatingImeState.screenAssistPanelOpen
+            lastBridgeEditing = FloatingImeState.screenAssistEditing
+            lastBridgeImmersiveHint = FloatingImeState.hostImmersiveHint
+            floatingMainHandler.removeCallbacks(floatingApplyRunnable)
+            floatingMainHandler.post(floatingApplyRunnable)
+        }
+    }
+
+    @Keep
+    private val floatingModePrefListener = PreferenceDelegate.OnChangeListener<String> { _, _ ->
+        floatingMainHandler.post { applyFloatingWindowMode(force = true) }
+    }
 
     private var composingText: String = ""
 
@@ -213,6 +265,16 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         decorView = window.window!!.decorView
         contentView = decorView.findViewById(android.R.id.content)
         lastKnownConfig = Configuration(resources.configuration)
+        window.window?.let { w ->
+            val attrs = w.attributes
+            savedImeFlags = attrs.flags
+            savedImeGravity = attrs.gravity
+            savedImeSoftInputMode = attrs.softInputMode
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) savedImeFitInsetsTypes = attrs.fitInsetsTypes
+        }
+        FloatingImeState.addListener(floatingBridgeListener)
+        prefs.keyboard.floatingMode.registerOnChangeListener(floatingModePrefListener)
+        debugActiveInstance = java.lang.ref.WeakReference(this)
     }
 
     private fun handleRimeMessage(it: RimeMessage<*>) {
@@ -310,6 +372,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         setInputView(newInputView)
         inputDeviceManager.setInputView(newInputView)
         inputView = newInputView
+        newInputView.applyFloatingModeVisuals(floatingModeActive)
         return newInputView
     }
 
@@ -335,6 +398,11 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onDestroy() {
+        if (debugActiveInstance?.get() === this) debugActiveInstance = null
+        FloatingImeState.removeListener(floatingBridgeListener)
+        prefs.keyboard.floatingMode.unregisterOnChangeListener(floatingModePrefListener)
+        floatingMainHandler.removeCallbacksAndMessages(null)
+        FloatingImeState.clearKeyboardGeometry()
         runCatching { spaceHoldVoice.onDestroy() }
         InputFeedbackManager.destroy()
         inputView = null
@@ -372,7 +440,13 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         if (diff and keyboardUiModeMask != diff) {
             super.onConfigurationChanged(newConfig)
         }
+        if (lastKnownConfig.orientation != newConfig.orientation) {
+            floatingSessionOverride = null
+            floatPosConfigKey = null
+        }
         lastKnownConfig.setTo(newConfig)
+        floatingMainHandler.removeCallbacks(floatingApplyRunnable)
+        floatingMainHandler.post(floatingApplyRunnable)
     }
 
     private val contentSize = floatArrayOf(0f, 0f)
@@ -482,6 +556,27 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     private val inputViewLocation = intArrayOf(0, 0)
 
     override fun onComputeInsets(outInsets: Insets) {
+        if (floatingModeActive) {
+            val iv = inputView
+            val decorLoc = IntArray(2).also { decorView.getLocationOnScreen(it) }
+            val locInWin = IntArray(2).also { iv?.getLocationInWindow(it) }
+            val w = (iv?.width ?: 0).takeIf { it > 0 } ?: decorView.width
+            val h = (iv?.height ?: 0).takeIf { it > 0 } ?: decorView.height
+            val (screenW, screenH) = currentScreenSize()
+            val nonOccludingTop = (screenH - decorLoc[1]).coerceAtLeast(0)
+            outInsets.contentTopInsets = nonOccludingTop
+            outInsets.visibleTopInsets = nonOccludingTop
+            outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION
+            outInsets.touchableRegion.set(locInWin[0], locInWin[1], locInWin[0] + w.coerceAtLeast(1), locInWin[1] + h.coerceAtLeast(1))
+            if (isInputViewShown && w > 0 && h > 0) {
+                val screenLeft = decorLoc[0] + locInWin[0]
+                val screenTop = decorLoc[1] + locInWin[1]
+                publishKeyboardRect(true, true, PolicyRect(screenLeft, screenTop, screenLeft + w, screenTop + h))
+            } else {
+                FloatingImeState.clearKeyboardGeometry()
+            }
+            return
+        }
         if (inputDeviceManager.useVirtualKeyboard) {
             inputView?.keyboardView?.getLocationInWindow(inputViewLocation)
             outInsets.apply {
@@ -498,6 +593,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                 touchableInsets = Insets.TOUCHABLE_INSETS_VISIBLE
             }
         }
+        publishKeyboardGeometry()
     }
 
     // always show InputView since we delegate CandidatesView's visibility to it
@@ -520,12 +616,13 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
 
     override fun setInputView(view: View) {
         super.setInputView(view)
+        val h = if (floatingModeActive) ViewGroup.LayoutParams.WRAP_CONTENT else ViewGroup.LayoutParams.MATCH_PARENT
         val inputArea = contentView.findViewById<FrameLayout>(android.R.id.inputArea)
         inputArea.updateLayoutParams<ViewGroup.LayoutParams> {
-            height = ViewGroup.LayoutParams.MATCH_PARENT
+            height = h
         }
         view.updateLayoutParams<ViewGroup.LayoutParams> {
-            height = ViewGroup.LayoutParams.MATCH_PARENT
+            height = h
         }
     }
 
@@ -534,7 +631,12 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         isFullscreen: Boolean,
         isCandidatesOnly: Boolean,
     ) {
-        win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        if (floatingModeActive) {
+            val (screenW, screenH) = currentScreenSize()
+            win.setLayout(FloatingKeyboardPolicy.floatingWidth(screenW, screenH), ViewGroup.LayoutParams.WRAP_CONTENT)
+        } else {
+            win.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
     }
 
     override fun onStartInput(
@@ -592,6 +694,14 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
                 candidatesView?.updateCursorAnchor(contentSize)
             }
         }
+        applyFloatingWindowMode(force = true)
+        floatingMainHandler.post(floatingGeometryRunnable)
+    }
+
+    override fun onWindowShown() {
+        super.onWindowShown()
+        applyFloatingWindowMode(force = true)
+        floatingMainHandler.post(floatingGeometryRunnable)
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -610,11 +720,13 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         }
         InputFeedbackManager.finishInput()
         inputView?.onInputSessionEnded()
+        FloatingImeState.clearKeyboardGeometry()
     }
 
     override fun onWindowHidden() {
         super.onWindowHidden()
         inputView?.onInputSessionEnded()
+        FloatingImeState.clearKeyboardGeometry()
     }
 
     fun finishCompositionForTextEdit() {
@@ -1066,6 +1178,350 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onEvaluateFullscreenMode(): Boolean = false
+
+    val isFloatingKeyboardMode: Boolean get() = floatingModeActive
+
+    private fun dpFloat(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+    private fun currentScreenSize(): Pair<Int, Int> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val b = systemWindowManager.maximumWindowMetrics.bounds
+        b.width() to b.height()
+    } else {
+        resources.displayMetrics.widthPixels to resources.displayMetrics.heightPixels
+    }
+
+    private fun isWindowImmersiveSafe(): Boolean {
+        FloatingImeState.hostImmersiveHint?.let { return it }
+        val raw = window.window?.decorView?.rootWindowInsets ?: return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            !raw.isVisible(WindowInsets.Type.statusBars())
+        } else {
+            raw.getInsets(WindowInsets.Type.statusBars()).top == 0
+        }
+    }
+
+    private fun safeTopInsetPx(): Int {
+        val raw = window.window?.decorView?.rootWindowInsets
+        val fromWindow = if (raw != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !raw.isVisible(WindowInsets.Type.statusBars())) {
+            0
+        } else {
+            raw?.getInsets(WindowInsets.Type.statusBars())?.top ?: 0
+        }
+        val resId = resources.getIdentifier("status_bar_height", "dimen", "android")
+        val dimen = if (resId > 0) resources.getDimensionPixelSize(resId) else 0
+        val sbVisible = raw?.let { Build.VERSION.SDK_INT < Build.VERSION_CODES.R || it.isVisible(WindowInsets.Type.statusBars()) } ?: true
+        return maxOf(fromWindow, if (sbVisible) dimen else 0).coerceAtLeast(0)
+    }
+
+    fun applyFloatingWindowMode(force: Boolean = false) {
+        val win = window.window ?: return
+        val decor = win.decorView
+        val (screenW, screenH) = currentScreenSize()
+        val isLandscape = screenW > screenH
+        val immersiveNow = isWindowImmersiveSafe()
+        if (lastFloatingImmersiveState == true && !immersiveNow) {
+            floatingSessionOverride = null
+        }
+        lastFloatingImmersiveState = immersiveNow
+        val targetFloat = FloatingKeyboardPolicy.shouldFloat(
+            FloatingKeyboardPolicy.SessionInput(
+                modeSetting = prefs.keyboard.floatingMode.getValue(),
+                isLandscape = isLandscape,
+                isImmersive = immersiveNow,
+                screenAssistEditing = FloatingImeState.screenAssistEditing,
+                manualOverride = floatingSessionOverride,
+            ),
+        )
+        val changed = floatingModeActive != targetFloat
+        floatingModeActive = targetFloat
+
+        val inputArea = contentView.findViewById<FrameLayout>(android.R.id.inputArea)
+        val lp = win.attributes ?: return
+        if (floatingModeActive) {
+            val floatW = FloatingKeyboardPolicy.floatingWidth(screenW, screenH)
+            val configKey = if (isLandscape) "land" else "port"
+            if (floatPosConfigKey != configKey) {
+                val savedX = if (isLandscape) prefs.keyboard.floatLandX.getValue() else prefs.keyboard.floatPortX.getValue()
+                val savedY = if (isLandscape) prefs.keyboard.floatLandY.getValue() else prefs.keyboard.floatPortY.getValue()
+                val estH = computeEstimatedFloatHeight(screenW, screenH)
+                val pos = FloatingKeyboardPolicy.defaultPosition(
+                    screenW,
+                    screenH,
+                    floatW,
+                    estH,
+                    dpFloat(12),
+                    savedX,
+                    savedY,
+                    safeTopInsetPx(),
+                )
+                floatPosX = pos.x
+                floatPosY = pos.y
+                floatDefaultYUnresolved = savedY < 0
+                floatDefaultResolveAttempts = 0
+                floatPosConfigKey = configKey
+            }
+            val measuredH = (inputView?.height ?: 0).takeIf { it > 0 && it <= screenH - dpFloat(30) }
+            val heightForClamp = measuredH ?: computeEstimatedFloatHeight(screenW, screenH)
+            val pos = FloatingKeyboardPolicy.clampPosition(
+                floatPosX,
+                floatPosY,
+                floatW,
+                heightForClamp,
+                screenW,
+                screenH,
+                safeTopInsetPx(),
+            )
+            floatPosX = pos.x
+            floatPosY = pos.y
+
+            inputArea.updateLayoutParams<ViewGroup.LayoutParams> { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+            inputView?.let { iv ->
+                iv.updateLayoutParams<ViewGroup.LayoutParams> { height = ViewGroup.LayoutParams.WRAP_CONTENT }
+                iv.applyFloatingModeVisuals(true)
+            }
+            lp.width = floatW
+            lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+            lp.gravity = Gravity.TOP or Gravity.START
+            lp.x = floatPosX
+            lp.y = floatPosY
+            lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+            lp.flags = (
+                lp.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                ) and
+                (WindowManager.LayoutParams.FLAG_DIM_BEHIND or WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM).inv()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) lp.setFitInsetsTypes(0)
+            runCatching {
+                win.attributes = lp
+                if (decor.isAttachedToWindow) systemWindowManager.updateViewLayout(decor, lp)
+            }
+        } else {
+            if (changed || force) {
+                inputArea.updateLayoutParams<ViewGroup.LayoutParams> { height = ViewGroup.LayoutParams.MATCH_PARENT }
+                inputView?.let { iv ->
+                    iv.updateLayoutParams<ViewGroup.LayoutParams> { height = ViewGroup.LayoutParams.MATCH_PARENT }
+                    iv.applyFloatingModeVisuals(false)
+                }
+            }
+            lp.width = ViewGroup.LayoutParams.MATCH_PARENT
+            lp.height = ViewGroup.LayoutParams.MATCH_PARENT
+            lp.gravity = if (savedImeGravity != 0) savedImeGravity else Gravity.BOTTOM
+            lp.x = 0
+            lp.y = 0
+            lp.softInputMode = savedImeSoftInputMode
+            lp.flags = if (savedImeFlags != 0) savedImeFlags else (lp.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL.inv()) or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && savedImeFitInsetsTypes != null) {
+                lp.setFitInsetsTypes(savedImeFitInsetsTypes!!)
+            }
+            runCatching {
+                win.attributes = lp
+                if (decor.isAttachedToWindow) systemWindowManager.updateViewLayout(decor, lp)
+            }
+        }
+        decor.requestLayout()
+        inputView?.requestLayout()
+        floatingMainHandler.removeCallbacks(floatingGeometryRunnable)
+        floatingMainHandler.postDelayed(floatingGeometryRunnable, 80L)
+    }
+
+    private fun computeEstimatedFloatHeight(screenW: Int, screenH: Int): Int = if (screenW > screenH) {
+        dpFloat(210).coerceAtMost((screenH * 0.74f).toInt()).coerceAtLeast(dpFloat(150))
+    } else {
+        dpFloat(330).coerceAtMost((screenH * 0.55f).toInt()).coerceAtLeast(dpFloat(220))
+    }
+
+    private fun currentFloatContentSize(floatW: Int): Pair<Int, Int> {
+        val iv = inputView
+        val w = iv?.width?.takeIf { it > 0 } ?: floatW
+        val h = iv?.height?.takeIf { it > 0 } ?: return w to computeEstimatedFloatHeight(currentScreenSize().first, currentScreenSize().second)
+        return w to h
+    }
+
+    private fun reclampFloatingWindowAfterMeasure() {
+        if (!floatingModeActive) return
+        val win = window.window ?: return
+        val decor = win.decorView
+        val (screenW, screenH) = currentScreenSize()
+        val floatW = FloatingKeyboardPolicy.floatingWidth(screenW, screenH)
+        val (_, contentH) = currentFloatContentSize(floatW)
+        var targetX = floatPosX
+        var targetY = floatPosY
+        val measuredH = inputView?.height ?: 0
+        if (floatDefaultYUnresolved) {
+            floatDefaultResolveAttempts++
+            if (measuredH > 0 && measuredH <= screenH - dpFloat(30)) {
+                targetY = (screenH - measuredH - dpFloat(10)).coerceAtLeast(safeTopInsetPx())
+                floatDefaultYUnresolved = false
+                persistFloatingPosition()
+            } else {
+                if (floatDefaultResolveAttempts < 15) {
+                    floatingMainHandler.postDelayed(floatingGeometryRunnable, 120L)
+                } else {
+                    floatDefaultYUnresolved = false
+                }
+            }
+        }
+        val clamped = FloatingKeyboardPolicy.clampPosition(targetX, targetY, floatW, contentH, screenW, screenH, safeTopInsetPx())
+        floatPosX = clamped.x
+        floatPosY = clamped.y
+        val lp = win.attributes ?: return
+        lp.width = floatW
+        lp.height = WindowManager.LayoutParams.WRAP_CONTENT
+        lp.gravity = Gravity.TOP or Gravity.START
+        lp.x = floatPosX
+        lp.y = floatPosY
+        runCatching {
+            win.attributes = lp
+            if (decor.isAttachedToWindow) systemWindowManager.updateViewLayout(decor, lp)
+        }
+        publishKeyboardGeometry()
+    }
+
+    fun moveFloatingKeyboardBy(dx: Int, dy: Int) {
+        if (!floatingModeActive || (dx == 0 && dy == 0)) return
+        val win = window.window ?: return
+        val (screenW, screenH) = currentScreenSize()
+        val floatW = FloatingKeyboardPolicy.floatingWidth(screenW, screenH)
+        val (_, contentH) = currentFloatContentSize(floatW)
+        val p = FloatingKeyboardPolicy.clampPosition(floatPosX + dx, floatPosY + dy, floatW, contentH, screenW, screenH, safeTopInsetPx())
+        floatPosX = p.x
+        floatPosY = p.y
+        val lp = win.attributes ?: return
+        lp.x = floatPosX
+        lp.y = floatPosY
+        runCatching {
+            win.attributes = lp
+            if (decorView.isAttachedToWindow) systemWindowManager.updateViewLayout(decorView, lp)
+        }
+        decorView.requestLayout()
+        publishKeyboardGeometry()
+    }
+
+    fun endFloatingKeyboardDrag() {
+        if (!floatingModeActive) return
+        val win = window.window ?: return
+        val (screenW, screenH) = currentScreenSize()
+        val floatW = FloatingKeyboardPolicy.floatingWidth(screenW, screenH)
+        floatPosX = FloatingKeyboardPolicy.snapX(floatPosX, floatW, screenW, dpFloat(28))
+        val lp = win.attributes ?: return
+        lp.x = floatPosX
+        runCatching {
+            win.attributes = lp
+            if (decorView.isAttachedToWindow) systemWindowManager.updateViewLayout(decorView, lp)
+        }
+        persistFloatingPosition()
+        publishKeyboardGeometry()
+    }
+
+    private fun persistFloatingPosition() {
+        val (screenW, screenH) = currentScreenSize()
+        if (screenW > screenH) {
+            prefs.keyboard.floatLandX.setValue(floatPosX)
+            prefs.keyboard.floatLandY.setValue(floatPosY)
+        } else {
+            prefs.keyboard.floatPortX.setValue(floatPosX)
+            prefs.keyboard.floatPortY.setValue(floatPosY)
+        }
+    }
+
+    fun snapFloatingKeyboardToEdge() {
+        if (!floatingModeActive) return
+        val (screenW, screenH) = currentScreenSize()
+        val floatW = FloatingKeyboardPolicy.floatingWidth(screenW, screenH)
+        val leftDist = floatPosX
+        val rightDist = screenW - (floatPosX + floatW)
+        val side = if (leftDist <= rightDist) FloatingKeyboardPolicy.SIDE_LEFT else FloatingKeyboardPolicy.SIDE_RIGHT
+        floatPosX = FloatingKeyboardPolicy.dockX(side, floatW, screenW)
+        val win = window.window ?: return
+        val lp = win.attributes ?: return
+        lp.x = floatPosX
+        runCatching {
+            win.attributes = lp
+            if (decorView.isAttachedToWindow) systemWindowManager.updateViewLayout(decorView, lp)
+        }
+        persistFloatingPosition()
+        publishKeyboardGeometry()
+    }
+
+    fun exitFloatingKeyboardToBottom() {
+        floatingSessionOverride = false
+        applyFloatingWindowMode(force = true)
+        Toast.makeText(this, "已切回底部键盘（本次手动选择）", Toast.LENGTH_SHORT).show()
+    }
+
+    fun toggleFloatingKeyboardFromUser() {
+        floatingSessionOverride = !floatingModeActive
+        applyFloatingWindowMode(force = true)
+        Toast.makeText(this, if (floatingModeActive) "已切到浮动键盘" else "已切回底部键盘", Toast.LENGTH_SHORT).show()
+    }
+
+    fun collapseFloatingKeyboard() {
+        FloatingImeState.updateKeyboardGeometry(false, floatingModeActive, null)
+        requestHideSelf(0)
+    }
+
+    private fun publishKeyboardRect(visible: Boolean, floating: Boolean, r: PolicyRect) {
+        FloatingImeState.updateKeyboardGeometry(
+            visible,
+            floating,
+            android.graphics.Rect(r.left, r.top, r.right, r.bottom),
+        )
+    }
+
+    private fun publishKeyboardGeometry() {
+        val iv = inputView
+        val kv = iv?.keyboardView
+        if (!isInputViewShown || iv == null || kv == null || iv.height <= 0) {
+            FloatingImeState.clearKeyboardGeometry()
+            return
+        }
+        if (floatingModeActive) {
+            val loc = IntArray(2).also { iv.getLocationOnScreen(it) }
+            publishKeyboardRect(true, true, PolicyRect(loc[0], loc[1], loc[0] + iv.width, loc[1] + iv.height))
+        } else {
+            val loc = IntArray(2).also { kv.getLocationOnScreen(it) }
+            publishKeyboardRect(true, false, PolicyRect(loc[0], loc[1], loc[0] + kv.width, loc[1] + kv.height))
+        }
+    }
+
+    internal fun debugFloatingStateJson(): String {
+        val win = window.window
+        val lp = win?.attributes
+        val loc = IntArray(2).also { win?.decorView?.getLocationOnScreen(it) }
+        val iv = inputView
+        return org.json.JSONObject()
+            .put("serviceAlive", true)
+            .put("floatingActive", floatingModeActive)
+            .put("isInputViewShown", isInputViewShown)
+            .put("inputAreaHeight", contentView.findViewById<FrameLayout>(android.R.id.inputArea)?.height ?: -1)
+            .put("inputViewHeight", iv?.height ?: -1)
+            .put("keyboardViewHeight", iv?.keyboardView?.height ?: -1)
+            .put("windowAttrWidth", lp?.width ?: -1)
+            .put("windowAttrHeight", lp?.height ?: -1)
+            .put("windowGravity", lp?.gravity ?: -1)
+            .put("windowAttrX", lp?.x ?: -1)
+            .put("windowAttrY", lp?.y ?: -1)
+            .put("windowFlags", lp?.flags ?: -1)
+            .put("decorScreenX", loc[0])
+            .put("decorScreenY", loc[1])
+            .put("decorWidth", win?.decorView?.width ?: -1)
+            .put("decorHeight", win?.decorView?.height ?: -1)
+            .put("floatPosX", floatPosX)
+            .put("floatPosY", floatPosY)
+            .put("manualOverride", floatingSessionOverride?.toString() ?: "null")
+            .put("savedLandX", prefs.keyboard.floatLandX.getValue())
+            .put("savedLandY", prefs.keyboard.floatLandY.getValue())
+            .put("savedPortX", prefs.keyboard.floatPortX.getValue())
+            .put("savedPortY", prefs.keyboard.floatPortY.getValue())
+            .put("keys", runCatching { org.json.JSONArray(inputView?.debugVisibleKeysJson() ?: "[]") }.getOrElse { org.json.JSONArray() })
+            .put("controls", runCatching { org.json.JSONArray(inputView?.debugFloatingControlsJson() ?: "[]") }.getOrElse { org.json.JSONArray() })
+            .put("ui", runCatching { org.json.JSONObject(inputView?.debugUiTargetsJson() ?: "{}") }.getOrElse { org.json.JSONObject() })
+            .toString()
+    }
+
+    companion object {
+        internal var debugActiveInstance: java.lang.ref.WeakReference<TrimeInputMethodService>? = null
+    }
 
     private var showingDialog: Dialog? = null
 

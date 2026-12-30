@@ -62,6 +62,11 @@ class SwitchOptionWindow(di: DI) :
                 SwitchOptionEntry.Static.Type.NumberKeyboard,
             ),
             SwitchOptionEntry.Static(
+                context.getString(R.string.floating_keyboard_toggle),
+                R.drawable.ic_baseline_keyboard_24,
+                SwitchOptionEntry.Static.Type.FloatingKeyboard,
+            ),
+            SwitchOptionEntry.Static(
                 context.getString(R.string.theme),
                 R.drawable.ic_baseline_color_lens_24,
                 SwitchOptionEntry.Static.Type.ThemeList,
@@ -127,6 +132,11 @@ class SwitchOptionWindow(di: DI) :
                         SwitchOptionEntry.Static.Type.NumberKeyboard -> {
                             windowManager.attachWindow(keyboardWindow)
                             keyboardWindow.switchKeyboard("number")
+                        }
+
+                        SwitchOptionEntry.Static.Type.FloatingKeyboard -> {
+                            windowManager.attachWindow(keyboardWindow)
+                            service.toggleFloatingKeyboardFromUser()
                         }
 
                         SwitchOptionEntry.Static.Type.SchemaList -> showDialog { r ->

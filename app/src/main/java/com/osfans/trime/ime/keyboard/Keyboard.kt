@@ -25,6 +25,7 @@ class Keyboard(
     private val allowedWidth: Int,
     selfConfig: TextKeyboard? = null,
     private val cleanEligible: Boolean = true,
+    private val heightFactorOverride: Float? = null,
 ) {
 
     private val cleanStyleOn: Boolean =
@@ -126,7 +127,7 @@ class Keyboard(
             ),
         ) { context.dp(it) }
 
-    val keyboardHeight: Int = (baseKeyboardHeight * KeyboardVisualPolicy.heightFactor(heightLevelPref)).toInt()
+    val keyboardHeight: Int = (baseKeyboardHeight * (heightFactorOverride ?: KeyboardVisualPolicy.heightFactor(heightLevelPref))).toInt()
 
     private val expandKeypressArea: Boolean by AppPrefs.defaultInstance().keyboard.expandKeypressArea
 

@@ -91,11 +91,29 @@ class ScreenAssistSettingsFragment : PaddingPreferenceFragment() {
                 }
             }.let(::addPreference)
 
+            ListPreference(ctx).apply {
+                key = AppPrefs.ScreenAssist.BUBBLE_EXPOSE
+                isIconSpaceReserved = false
+                title = "悬浮球靠边露出比例"
+                entries = arrayOf("只露出 1/3（默认）", "露出 1/2")
+                entryValues = arrayOf("third", "half")
+                setDefaultValue("third")
+                summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+            }.let(::addPreference)
+
+            SwitchPreference(ctx).apply {
+                key = AppPrefs.ScreenAssist.BUBBLE_IDLE_COLLAPSE
+                isIconSpaceReserved = false
+                title = "闲置自动收缩悬浮球"
+                summary = "默认关闭。开启后，面板关闭且无编辑/请求时闲置约 5 秒自动缩到最近屏幕边缘；编辑或请求进行中绝不收起。"
+                setDefaultValue(false)
+            }.let(::addPreference)
+
             Preference(ctx).apply {
                 isIconSpaceReserved = false
                 isSelectable = false
                 title = "使用与安全说明"
-                summary = "开启总开关与系统无障碍后，屏幕边缘出现星芒悬浮球（可拖动、键盘收起可点）。\n点悬浮球弹出本地预览，可选「问屏幕」（截图+脱敏摘要）或「问文字」（只发你输入的问题），点「发送」才请求模型，「取消」不上传，「复制」只写剪贴板。\n密码框、FLAG_SECURE、敏感包黑名单与隐私标志均在联网前拦截。"
+                summary = "开启总开关与系统无障碍后，屏幕边缘出现星芒悬浮球。拖到左右边缘会停靠并只露出设定比例；点露出部分先展开完整图标，再点一次打开面板，随时可拖动重新定位。\n打开面板会立即聚焦提示词并弹出键盘；游戏/全屏时键盘以可拖动的紧凑浮窗出现，不遮住输入文字和结果。\n「发送」才请求模型，「取消」不上传并收起键盘恢复非聚焦浮层。「复制」只写剪贴板。密码框、FLAG_SECURE、敏感包黑名单与隐私标志均在联网前拦截。"
             }.let(::addPreference)
         }
         refreshServiceSummary()

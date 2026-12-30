@@ -6,15 +6,19 @@
 package com.osfans.trime.ime.core
 
 import android.annotation.SuppressLint
+import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.ContextThemeWrapper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
@@ -198,6 +202,155 @@ class InputView(
     private lateinit var selectionBanner: TextView
     private var lastKeyboardHeightPx = 0
     private var wenyanAiExtraTopPx = 0
+    private var floatingChromeVisible = false
+
+    private val floatingHeader: LinearLayout = buildFloatingHeader()
+
+    private fun buildFloatingHeader(): LinearLayout {
+        fun actionLabel(text: String, desc: String, onClick: () -> Unit) = TextView(context).apply {
+            this.text = text
+            contentDescription = desc
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(232, 236, 245))
+            setPadding(dp(8), 0, dp(8), 0)
+            isFocusable = false
+            isClickable = true
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(52, 58, 74))
+                cornerRadius = dp(7).toFloat()
+            }
+            setOnClickListener { onClick() }
+        }
+
+        val handle = TextView(context).apply {
+            text = "≡  浮动键盘拖动柄"
+            contentDescription = "floating_drag_handle"
+            textSize = 12f
+            gravity = Gravity.CENTER_VERTICAL
+            setTextColor(Color.rgb(206, 214, 232))
+            setPadding(dp(10), 0, dp(6), 0)
+            isFocusable = false
+        }
+        var lastX = 0f
+        var lastY = 0f
+        handle.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    lastX = ev.rawX
+                    lastY = ev.rawY
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = ev.rawX - lastX
+                    val dy = ev.rawY - lastY
+                    lastX = ev.rawX
+                    lastY = ev.rawY
+                    service.moveFloatingKeyboardBy(dx.toInt(), dy.toInt())
+                    true
+                }
+
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (ev.actionMasked == MotionEvent.ACTION_UP) v.performClick()
+                    service.endFloatingKeyboardDrag()
+                    true
+                }
+
+                else -> false
+            }
+        }
+
+        return LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            visibility = View.GONE
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(30, 34, 45))
+                cornerRadius = dp(10).toFloat()
+            }
+            addView(handle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f))
+            addView(actionLabel("贴边", "floating_snap_edge") { service.snapFloatingKeyboardToEdge() })
+            addView(actionLabel("底部", "floating_to_bottom") { service.exitFloatingKeyboardToBottom() }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26)).apply { marginStart = dp(4) })
+            addView(actionLabel("收起", "floating_collapse") { service.collapseFloatingKeyboard() }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(26)).apply { marginStart = dp(4) })
+        }
+    }
+
+    fun setFloatingChromeVisible(visible: Boolean) {
+        if (floatingChromeVisible == visible) return
+        floatingChromeVisible = visible
+        floatingHeader.visibility = if (visible) View.VISIBLE else View.GONE
+        updateBottomSpace()
+        requestLayout()
+    }
+
+    fun applyFloatingModeVisuals(enabled: Boolean) {
+        setFloatingChromeVisible(enabled)
+        keyboardWindow.setFloatingCompact(enabled)
+    }
+
+    fun debugVisibleKeysJson(): String = keyboardWindow.debugVisibleKeysJson()
+
+    fun debugFloatingControlsJson(): String {
+        val arr = org.json.JSONArray()
+        for (i in 0 until floatingHeader.childCount) {
+            val c = floatingHeader.getChildAt(i) ?: continue
+            val desc = c.contentDescription?.toString()?.takeIf { it.isNotBlank() } ?: "floating_drag_handle"
+            val loc = IntArray(2).also { c.getLocationOnScreen(it) }
+            arr.put(
+                org.json.JSONObject()
+                    .put("desc", desc)
+                    .put("cx", loc[0] + c.width / 2)
+                    .put("cy", loc[1] + c.height / 2)
+                    .put("w", c.width)
+                    .put("h", c.height)
+                    .put("shown", floatingChromeVisible && c.isShown && c.width > 0),
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun collectClickable(root: View, out: MutableList<View>) {
+        if (root.isClickable && root.visibility == View.VISIBLE) out.add(root)
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) collectClickable(root.getChildAt(i) ?: continue, out)
+        }
+    }
+
+    private fun collectTextView(root: View, text: String, out: MutableList<TextView>) {
+        if (root is TextView && root.text?.toString() == text) out.add(root)
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) collectTextView(root.getChildAt(i) ?: continue, text, out)
+        }
+    }
+
+    private fun viewCenterObj(v: View?): org.json.JSONObject {
+        if (v == null) return org.json.JSONObject().put("shown", false)
+        val loc = IntArray(2).also { v.getLocationOnScreen(it) }
+        return org.json.JSONObject()
+            .put("cx", loc[0] + v.width / 2)
+            .put("cy", loc[1] + v.height / 2)
+            .put("w", v.width)
+            .put("h", v.height)
+            .put("shown", v.isShown && v.width > 0 && v.height > 0)
+    }
+
+    fun debugUiTargetsJson(): String {
+        val clickables = mutableListOf<View>()
+        collectClickable(inputBar.view, clickables)
+        val leftBtn = clickables.minByOrNull { v ->
+            val l = IntArray(2).also { v.getLocationOnScreen(it) }
+            l[0]
+        }
+        val menuTexts = mutableListOf<TextView>()
+        collectTextView(this, "切换浮动键盘", menuTexts)
+        val menuView = menuTexts.firstOrNull { it.isShown }
+        return org.json.JSONObject()
+            .put("toolbarOverflow", viewCenterObj(leftBtn))
+            .put("menuFloatingEntry", viewCenterObj(menuView))
+            .toString()
+    }
     private val wenyanAiBar by lazy {
         com.osfans.trime.ime.wenyan.WenyanAiBarController(di, service, scope, onBarHeightChanged = { extra ->
             applyWenyanAiBarLayout(extra)
@@ -245,9 +398,16 @@ class InputView(
                     },
                 )
                 add(
+                    floatingHeader,
+                    lParams(matchParent, dp(32)) {
+                        topOfParent()
+                        centerHorizontally()
+                    },
+                )
+                add(
                     inputBar.view,
                     lParams(matchParent, dp(inputBar.themedHeight)) {
-                        topOfParent()
+                        below(floatingHeader)
                         centerHorizontally()
                     },
                 )
@@ -385,8 +545,9 @@ class InputView(
     }
 
     private fun updateBottomSpace() {
+        bottomPaddingSpace.visibility = if (floatingChromeVisible) View.GONE else View.VISIBLE
         bottomPaddingSpace.updateLayoutParams<LayoutParams> {
-            height = keyboardBottomPaddingPx + navBottomInsetPx
+            height = if (floatingChromeVisible) 0 else keyboardBottomPaddingPx + navBottomInsetPx
             bottomMargin = 0
         }
     }

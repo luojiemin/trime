@@ -7,16 +7,27 @@ package com.osfans.trime.debugtools
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Shader
 import android.os.Bundle
 import android.text.InputType
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import com.osfans.trime.ime.floating.FloatingImeState
 
 /**
  * Debug-only synthetic test page for screen assistant and KeyEvent verification.
@@ -27,9 +38,17 @@ class ScreenAssistTestActivity : Activity() {
     private lateinit var secondEdit: EditText
     private lateinit var passwordEdit: EditText
     private lateinit var keyLogView: TextView
+    private var gameEdit: EditText? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra("game_mode", false)) {
+            window.statusBarColor = Color.BLACK
+            setContentView(buildGameArena())
+            activeInstance = this
+            applyMode(intent)
+            return
+        }
         window.statusBarColor = Color.rgb(20, 60, 120)
 
         val darkMode = intent.getBooleanExtra("dark_mode", false)
@@ -128,7 +147,10 @@ class ScreenAssistTestActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (activeInstance === this) activeInstance = null
+        if (activeInstance === this) {
+            activeInstance = null
+            FloatingImeState.setHostImmersiveHint(null)
+        }
         super.onDestroy()
     }
 
@@ -138,18 +160,35 @@ class ScreenAssistTestActivity : Activity() {
         applyMode(intent)
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        window.decorView.post { applyMode(intent) }
+    }
+
     private fun applyMode(src: Intent) {
+        val wantGame = src.getBooleanExtra("game_mode", false)
+        if (wantGame != (gameEdit != null)) {
+            recreate()
+            return
+        }
+        applyGameWindowMode(wantGame)
         if (src.getBooleanExtra("secure", false)) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
+        if (wantGame) {
+            gameEdit?.clearFocus()
+            return
+        }
         if (src.getBooleanExtra("focus_password", false)) {
-            passwordEdit.post {
-                passwordEdit.requestFocus()
-                passwordEdit.setSelection(passwordEdit.text.length)
+            if (::passwordEdit.isInitialized) {
+                passwordEdit.post {
+                    passwordEdit.requestFocus()
+                    passwordEdit.setSelection(passwordEdit.text.length)
+                }
             }
-        } else {
+        } else if (::normalEdit.isInitialized) {
             normalEdit.post {
                 normalEdit.requestFocus()
                 normalEdit.setSelection(normalEdit.text.length)
@@ -157,7 +196,136 @@ class ScreenAssistTestActivity : Activity() {
         }
     }
 
+    private fun applyGameWindowMode(game: Boolean) {
+        if (game) {
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+            WindowCompat.setDecorFitsSystemWindows(window, false)
+            val c = WindowCompat.getInsetsController(window, window.decorView)
+            c.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            c.hide(WindowInsetsCompat.Type.systemBars())
+            window.decorView.post { c.hide(WindowInsetsCompat.Type.systemBars()) }
+            FloatingImeState.setHostImmersiveHint(true)
+        } else {
+            FloatingImeState.setHostImmersiveHint(null)
+            requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            WindowCompat.setDecorFitsSystemWindows(window, true)
+            WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN)
+        }
+    }
+
+    private fun buildGameArena(): View {
+        val frame = FrameLayout(this)
+        val backdrop = object : View(this) {
+            private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+            private val cols = intArrayOf(
+                Color.rgb(28, 98, 92),
+                Color.rgb(42, 118, 96),
+                Color.rgb(30, 84, 122),
+                Color.rgb(60, 110, 140),
+            )
+
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                val w = width.toFloat()
+                val h = height.toFloat()
+                p.shader = LinearGradient(0f, 0f, w, h, Color.rgb(24, 84, 112), Color.rgb(40, 122, 92), Shader.TileMode.CLAMP)
+                canvas.drawRect(0f, 0f, w, h, p)
+                p.shader = null
+                p.color = Color.argb(70, 255, 255, 255)
+                p.strokeWidth = 3f
+                var gx = 0f
+                while (gx < w) {
+                    canvas.drawLine(gx, 0f, gx, h, p)
+                    gx += 96f
+                }
+                var gy = 0f
+                while (gy < h) {
+                    canvas.drawLine(0f, gy, w, gy, p)
+                    gy += 96f
+                }
+                for (i in 0 until 10) {
+                    val cx = (w * (0.06f + i * 0.098f))
+                    val cy = if (i % 2 == 0) h * 0.28f else h * 0.72f
+                    p.style = Paint.Style.FILL
+                    p.color = cols[i % cols.size]
+                    canvas.drawCircle(cx, cy, 52f, p)
+                    p.style = Paint.Style.STROKE
+                    p.strokeWidth = 8f
+                    p.color = Color.rgb(255, 214, 90)
+                    canvas.drawCircle(cx, cy, 52f, p)
+                }
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 10f
+                p.color = Color.argb(180, 255, 255, 255)
+                canvas.drawCircle(w * 0.5f, h * 0.22f, 96f, p)
+                p.style = Paint.Style.FILL
+                p.textSize = 34f
+                p.color = Color.rgb(255, 255, 255)
+                canvas.drawText("SYNTHETIC GAME ARENA 385", w * 0.36f, h * 0.24f, p)
+                canvas.drawText("NEBULA-GAME-MARKER-385", w * 0.05f, h * 0.48f, p)
+                canvas.drawText("UNCOVERED-AREA-CHECK", w * 0.52f, h * 0.5f, p)
+            }
+        }
+        backdrop.isFocusable = false
+        frame.addView(backdrop, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val ge = EditText(this).apply {
+            contentDescription = "game_input_385"
+            setText("game_input_385")
+            textSize = 15f
+            setTextColor(Color.rgb(20, 30, 45))
+            inputType = InputType.TYPE_CLASS_TEXT
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(Color.rgb(245, 248, 252))
+                cornerRadius = dp(8).toFloat()
+                setStroke(2, Color.rgb(70, 120, 220))
+            }
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            isFocusable = true
+            isFocusableInTouchMode = true
+        }
+        gameEdit = ge
+        frame.addView(
+            ge,
+            FrameLayout.LayoutParams(dp(210), FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                leftMargin = dp(16)
+                topMargin = dp(16)
+            },
+        )
+
+        val hud = TextView(this).apply {
+            text = "SYNTHETIC-GAME-385 合成横屏场景"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setShadowLayer(4f, 0f, 1f, Color.BLACK)
+            isFocusable = false
+        }
+        frame.addView(
+            hud,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply {
+                leftMargin = dp(16)
+                bottomMargin = dp(20)
+            },
+        )
+        frame.isFocusableInTouchMode = true
+        frame.requestFocus()
+        return frame
+    }
+
     fun applySyntheticFieldEdit(which: String, text: String) {
+        if (gameEdit != null) {
+            val target = gameEdit ?: return
+            target.requestFocus()
+            target.setText(text)
+            target.setSelection(text.length)
+            target.invalidate()
+            return
+        }
         val target = if (which == "second") secondEdit else normalEdit
         target.requestFocus()
         target.setText(text)

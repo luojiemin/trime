@@ -6,9 +6,9 @@
 - 默认双层关闭：系统无障碍默认由用户在系统设置手动开启（服务未连接时悬浮球不显示）；Trime 设置新增「Screen assistant (Accessibility & bubble) / 屏幕助手」页，总开关 `screen_assist_enabled` 默认 `false`。服务断开/被撤销时 `onUnbind` 立即移除悬浮球与预览面板并取消在途请求，仅保留系统无障碍原有其他服务不动。
 
 ## 2. 悬浮球与本地预览确认流程
-- 悬浮球为 `TYPE_ACCESSIBILITY_OVERLAY` + `FLAG_NOT_FOCUSABLE` 圆形「屏AI」按钮（右侧偏上 `y=240dp`，不占输入区），键盘收起也能点击；悬浮球开关由 SharedPreferences 监听即时显隐。
+- 悬浮球为 `TYPE_ACCESSIBILITY_OVERLAY` + `FLAG_NOT_FOCUSABLE` 圆形星芒按钮（48dp，使用 `fitInsetsTypes(0)` + `FLAG_LAYOUT_IN_SCREEN` + `FLAG_LAYOUT_NO_LIMITS` 屏幕绝对定位），键盘收起也能点击；悬浮球开关由 SharedPreferences 监听即时显隐。item 385 起支持拖到左右边缘停靠并仅露出 1/3（默认，可设 1/2），点露出部分展开完整图标、再点打开面板，支持可选闲置收缩（编辑/请求中不收缩）。
 - 点击悬浮球只采集**一次**：当前活动应用窗口（排除无障碍浮层窗口）的非密码节点文本摘要（遍历上限 360 节点、上限 9000 字符，`node.isPassword` 为 true 的节点**从不读取 `.text`**；返回包名在循环 `recycle()` 前缓存）与一次 `takeScreenshot`（内存中缩放到最长边 1280px 并以 JPEG 80 压缩，不落盘、不进相册，`HardwareBuffer` 与 Bitmap 即时 `close()/recycle()`）。
-- 弹出本地预览面板（非模态 `FLAG_NOT_TOUCH_MODAL` 让悬浮球仍可再次点击，`FLAG_ALT_FOCUSABLE_IM` 防软键盘遮挡）：显示缩略图、摘要预览、字符数/截图字节数与固定说明；问题输入框预填默认问题（可改）。
+- 弹出本地预览面板（`TYPE_ACCESSIBILITY_OVERLAY`）：显示缩略图、摘要预览、字符数与固定说明；问题输入框预填默认问题（可改）。**item 385 根因修正**：编辑提示词时窗口清除 `FLAG_NOT_FOCUSABLE` 与 `FLAG_ALT_FOCUSABLE_IM`（设 `FLAG_ALT_FOCUSABLE_IM` 会让窗口失去输入法目标资格），仅保留 `FLAG_NOT_TOUCH_MODAL`（外加 `LAYOUT_IN_SCREEN`/`LAYOUT_NO_LIMITS` 与 `fitInsetsTypes(0)`）并立即 `requestFocus` + `showSoftInput`；键盘收起/取消/收起键恢复 `FLAG_NOT_FOCUSABLE | FLAG_NOT_TOUCH_MODAL` 且面板保留。面板位置由 `ScreenAssistWindowPolicy` 根据同进程共享的键盘实际屏幕矩形几何避让（横屏放侧栏、竖屏放键盘上方），不再依赖系统自动避让，保证提示词、按钮与结果不被键盘覆盖；游戏/全屏输入走 IMS 内紧凑浮动窗口（宽 < 全屏、`WRAP_CONTENT` 高、可拖动贴边与收起、位置按横竖屏持久化，不使用 `SYSTEM_ALERT_WINDOW`）。
 - **用户点「确认发送」才发起网络请求**；「取消丢弃」取消在途 Job、清空内存 `ByteArray` 与文本引用并移除面板；「复制结果」只把模型回复写入系统剪贴板（不回填任何输入框、不自动点击任何控件）。结果仅在面板内显示。窗口切换到其他应用包名、`onInterrupt`、关闭或取消会丢弃未发送快照。
 
 ## 3. 联网前硬安全闸（`ScreenSafetyGate` 纯 Kotlin 可单测）与防提示注入

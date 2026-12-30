@@ -173,6 +173,11 @@ class AppPrefs(
             const val SHOW_TOOLBAR_UNDO = "toolbar_show_undo"
             const val HEIGHT_LEVEL = "keyboard_height_level"
             const val VISUAL_STYLE = "keyboard_visual_style"
+            const val FLOATING_MODE = "keyboard_floating_mode"
+            const val FLOAT_LAND_X = "keyboard_float_land_x"
+            const val FLOAT_LAND_Y = "keyboard_float_land_y"
+            const val FLOAT_PORT_X = "keyboard_float_port_x"
+            const val FLOAT_PORT_Y = "keyboard_float_port_y"
         }
 
         enum class LandscapeMode(override val stringRes: Int) : PreferenceDelegateEnum {
@@ -202,6 +207,11 @@ class AppPrefs(
         val showToolbarUndo = switch(R.string.toolbar_show_undo, SHOW_TOOLBAR_UNDO, true)
         val heightLevel = string(HEIGHT_LEVEL, com.osfans.trime.ime.keyboard.KeyboardVisualPolicy.DEFAULT_HEIGHT)
         val visualStyle = string(VISUAL_STYLE, com.osfans.trime.ime.keyboard.KeyboardVisualPolicy.DEFAULT_STYLE)
+        val floatingMode = string(FLOATING_MODE, com.osfans.trime.ime.floating.FloatingKeyboardPolicy.MODE_AUTO)
+        val floatLandX = int(FLOAT_LAND_X, -1)
+        val floatLandY = int(FLOAT_LAND_Y, -1)
+        val floatPortX = int(FLOAT_PORT_X, -1)
+        val floatPortY = int(FLOAT_PORT_Y, -1)
 
         val soundOnKeyPress = switch(R.string.sound_on_keypress, SOUND_ON_KEYPRESS, false)
         val soundVolume = int(
@@ -498,12 +508,24 @@ class AppPrefs(
             const val PROVIDER = "screen_ai_provider"
             const val BLACKLIST_EXTRA = "screen_assist_blacklist_extra"
             const val DEFAULT_PROMPT = "screen_assist_prompt"
+            const val BUBBLE_EXPOSE = "screen_assist_bubble_expose"
+            const val BUBBLE_IDLE_COLLAPSE = "screen_assist_bubble_idle_collapse"
+            const val BUBBLE_X = "screen_assist_bubble_x"
+            const val BUBBLE_Y = "screen_assist_bubble_y"
+            const val BUBBLE_SIDE = "screen_assist_bubble_side"
+            const val BUBBLE_COLLAPSED = "screen_assist_bubble_collapsed"
         }
 
         val enabled = bool(ENABLED, false)
         val provider = string(PROVIDER, "kimi")
         val blacklistExtra = string(BLACKLIST_EXTRA, "")
         val defaultPrompt = string(DEFAULT_PROMPT, "解释一下")
+        val bubbleExpose = string(BUBBLE_EXPOSE, com.osfans.trime.screenassist.BubbleDockPolicy.EXPOSE_THIRD)
+        val bubbleIdleCollapse = bool(BUBBLE_IDLE_COLLAPSE, false)
+        val bubbleX = int(BUBBLE_X, -1)
+        val bubbleY = int(BUBBLE_Y, -1)
+        val bubbleSide = int(BUBBLE_SIDE, com.osfans.trime.screenassist.BubbleDockPolicy.SIDE_NONE)
+        val bubbleCollapsed = bool(BUBBLE_COLLAPSED, false)
     }
 
     class Voice(

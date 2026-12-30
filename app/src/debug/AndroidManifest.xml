@@ -10,6 +10,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
             android:exported="true"
             android:excludeFromRecents="true"
             android:label="ScreenAssistTestActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="stateAlwaysHidden"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <receiver android:name="com.osfans.trime.debugtools.VoiceCleanupTestReceiver" android:exported="true" />

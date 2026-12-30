@@ -81,6 +81,7 @@ class KeyboardWindow(di: DI) :
     private val presetKeyboardIds = theme.presetKeyboards.keys.toList()
     private var currentKeyboardId = ""
     private var lastKeyboardId = ""
+    private var floatingCompact = false
     private var lastLockKeyboardId = ""
     private var tempAsciiMode: Boolean? = null
     private val cachedKeyboards = mutableMapOf<String, Pair<Keyboard, KeyboardView>>()
@@ -167,7 +168,18 @@ class KeyboardWindow(di: DI) :
         lastKeyboardId = target
 
         val config = selectKeyboardConfig(target)
-        val keyboard = activeKeyboard ?: Keyboard(context, theme, computeAllowedWidth(), config, cleanEligible = target != "code")
+        val keyboard = activeKeyboard ?: Keyboard(
+            context,
+            theme,
+            computeAllowedWidth(),
+            config,
+            cleanEligible = target != "code",
+            heightFactorOverride = if (floatingCompact && target != "code") {
+                com.osfans.trime.ime.floating.FloatingKeyboardPolicy.FLOATING_HEIGHT_FACTOR
+            } else {
+                null
+            },
+        )
         val view = currentKeyboardView ?: KeyboardView(context, theme, keyboard, popup, service, keyboardActionListener, enterKeyDisplay)
 
         if (activeKeyboard == null) {
@@ -284,6 +296,35 @@ class KeyboardWindow(di: DI) :
             cachedKeyboards.remove(id)
         }
         attachKeyboard(id)
+    }
+
+    fun setFloatingCompact(value: Boolean) {
+        if (floatingCompact == value) return
+        floatingCompact = value
+        refreshKeyboards(isAll = true)
+    }
+
+    fun debugVisibleKeysJson(): String {
+        val arr = org.json.JSONArray()
+        val view = currentKeyboardView ?: return arr.toString()
+        val kb = activeKeyboard ?: return arr.toString()
+        for (i in 0 until view.childCount) {
+            val child = view.getChildAt(i) ?: continue
+            val k = kb.keys.getOrNull(i) ?: continue
+            val loc = IntArray(2).also { child.getLocationOnScreen(it) }
+            val lbl = runCatching { k.getLabel() }.getOrDefault("")
+            arr.put(
+                org.json.JSONObject()
+                    .put("index", i)
+                    .put("label", lbl)
+                    .put("code", k.code)
+                    .put("cx", loc[0] + child.width / 2)
+                    .put("cy", loc[1] + child.height / 2)
+                    .put("w", child.width)
+                    .put("h", child.height),
+            )
+        }
+        return arr.toString()
     }
 
     /** Repaints the keyboard after a color-scheme switch; keys re-resolve their colors. */

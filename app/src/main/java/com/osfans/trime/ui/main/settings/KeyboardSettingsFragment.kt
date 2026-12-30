@@ -52,6 +52,13 @@ class KeyboardSettingsFragment : PreferenceDelegateFragment(AppPrefs.defaultInst
                 arrayOf(KeyboardVisualPolicy.STYLE_CLASSIC, KeyboardVisualPolicy.STYLE_CLEAN),
                 KeyboardVisualPolicy.DEFAULT_STYLE,
             ),
+            listPref(
+                AppPrefs.Keyboard.FLOATING_MODE,
+                "浮动键盘模式",
+                arrayOf("自动（全屏/游戏及横屏屏助编辑）", "始终浮动键盘", "仅底部键盘"),
+                arrayOf("auto", "float", "bottom"),
+                "auto",
+            ),
         ).forEach { lp ->
             screen.findPreference<Preference>(lp.key)?.let { screen.removePreference(it) }
             screen.addPreference(lp)

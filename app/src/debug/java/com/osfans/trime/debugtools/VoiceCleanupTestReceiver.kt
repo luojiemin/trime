@@ -69,6 +69,27 @@ class VoiceCleanupTestReceiver : BroadcastReceiver() {
                     intent.getStringExtra("text") ?: "",
                 )
             }
+
+            ACTION_DEBUG_STATE -> {
+                val saObj = runCatching {
+                    com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugStateJson()?.let { org.json.JSONObject(it) }
+                }.getOrNull()
+                val imeObj = runCatching {
+                    com.osfans.trime.ime.core.TrimeInputMethodService.debugActiveInstance?.get()?.debugFloatingStateJson()?.let { org.json.JSONObject(it) }
+                }.getOrNull()
+                val bridge = org.json.JSONObject()
+                    .put("keyboardVisible", com.osfans.trime.ime.floating.FloatingImeState.keyboardVisible)
+                    .put("keyboardFloating", com.osfans.trime.ime.floating.FloatingImeState.keyboardFloating)
+                    .put("panelOpen", com.osfans.trime.ime.floating.FloatingImeState.screenAssistPanelOpen)
+                    .put("editing", com.osfans.trime.ime.floating.FloatingImeState.screenAssistEditing)
+                    .put("immersiveHint", com.osfans.trime.ime.floating.FloatingImeState.hostImmersiveHint?.let { it } ?: org.json.JSONObject.NULL)
+                val root = org.json.JSONObject()
+                    .put("atMs", System.currentTimeMillis())
+                    .put("sa", saObj ?: org.json.JSONObject.NULL)
+                    .put("ime", imeObj ?: org.json.JSONObject.NULL)
+                    .put("bridge", bridge)
+                java.io.File(context.filesDir, DEBUG_STATE_FILE).writeText(root.toString(), Charsets.UTF_8)
+            }
         }
     }
 
@@ -76,5 +97,7 @@ class VoiceCleanupTestReceiver : BroadcastReceiver() {
         const val ACTION_DRIVE = "com.osfans.trime.debugtools.DRIVE_VOICE_CLEANUP"
         const val ACTION_SET_PREF = "com.osfans.trime.debugtools.SET_TEST_PREF"
         const val ACTION_SET_FIELD = "com.osfans.trime.debugtools.SET_TEST_FIELD"
+        const val ACTION_DEBUG_STATE = "com.osfans.trime.debugtools.DEBUG_STATE_385"
+        const val DEBUG_STATE_FILE = "debug_385_state.json"
     }
 }
