@@ -9,7 +9,7 @@
 schema:
   schema_id: wenyan_poem
   name: 文言诗句
-  version: "1.1"
+  version: "1.2"
   author:
     - Trime local MVP
   description: |
@@ -73,7 +73,7 @@ translator:
   preedit_format:
     - xform/([jqxy])v/$1u/
   comment_format:
-    - xform/.*/诗句/
+    - xform/.*/本地典籍/
 
 pinyin_fallback:
   dictionary: rime_ice

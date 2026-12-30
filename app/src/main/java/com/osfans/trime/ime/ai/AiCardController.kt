@@ -15,6 +15,11 @@ import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.R
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.ThemeScope
+import com.osfans.trime.ime.ai.provider.AiChatProvider
+import com.osfans.trime.ime.ai.provider.AiChatRequest
+import com.osfans.trime.ime.ai.provider.AiProviderId
+import com.osfans.trime.ime.ai.provider.AiProviders
+import com.osfans.trime.ime.ai.provider.ProviderEndpointResolver
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -36,8 +41,8 @@ class AiCardController(
     private val service: TrimeInputMethodService by instance()
     private val scope: ThemeScope by instance()
 
-    private val keyStore by lazy { KimiKeyStore(service) }
-    private val client by lazy { KimiClient() }
+    private val providers = mutableMapOf<AiProviderId, AiChatProvider>()
+    private var activeProviderLabel = "Kimi"
     private val inputTextController by lazy { InputTextController(service) }
 
     private val titleView: TextView
@@ -125,19 +130,23 @@ class AiCardController(
         }
 
         val prefs = AppPrefs.defaultInstance().kimi
-        val apiKey = keyStore.load() ?: System.getenv("KIMI_API_KEY")?.takeIf { it.isNotBlank() }
+        val providerId = AiProviderId.fromWire(prefs.chatProvider.getValue())
+        activeProviderLabel = providerId.displayName
+        val ep = ProviderEndpointResolver.resolve(service, providerId, vision = false)
+        val apiKey = ep.apiKey
         if (apiKey.isNullOrBlank()) {
             titleView.text = mode.label
-            outputView.text = "尚未配置 Kimi API Key，请先打开主界面「Kimi 速设」填写"
-            statusView.text = "未发起网络请求（密钥不写入 APK 或日志）"
+            outputView.text = "尚未配置 ${providerId.displayName} API Key，请先打开主界面「Kimi AI settings」填写对应 Key"
+            statusView.text = "未发起网络请求（provider=${providerId.displayName}，密钥不写入 APK 或日志）"
             cancelButton.text = "关闭"
             cancelButton.isEnabled = true
             updateButtonsAlpha()
             return
         }
 
-        val baseUrl = prefs.baseUrl.getValue().ifBlank { KimiConfig.DEFAULT_BASE_URL }
-        val model = prefs.model.getValue().ifBlank { KimiConfig.DEFAULT_MODEL }
+        val baseUrl = ep.baseUrl
+        val model = ep.model
+        val provider = providers.getOrPut(providerId) { AiProviders.create(providerId) }
         val (systemPrompt, userText) = if (mode == AiActionMode.POLISH) {
             "你是中文文本润色助手。直接给出润色后的正文，不要解释、不要加引号或前后缀，保持原意与事实不变。" to currentSnapshot.promptText()
         } else {
@@ -149,12 +158,15 @@ class AiCardController(
 
         activeJob = service.lifecycleScope.launch {
             try {
-                client.streamChat(
+                provider.streamChat(
                     baseUrl = baseUrl,
-                    model = model,
                     apiKey = apiKey,
-                    systemPrompt = systemPrompt,
-                    userText = userText,
+                    request = AiChatRequest(
+                        model = model,
+                        systemPrompt = systemPrompt,
+                        userText = userText,
+                        reasoningEffort = "low",
+                    ),
                 ).collect { event ->
                     if (seq != requestSeq) return@collect
                     val next = reducer.onEvent(event, System.currentTimeMillis())
@@ -212,7 +224,7 @@ class AiCardController(
             is AiStreamState.Succeeded -> {
                 titleView.text = "${actionMode.label} · 已完成"
                 outputView.text = state.text
-                statusView.text = "HTTP ${state.httpStatus} · model=${state.model ?: "-"} · 耗时 ${"%.2f".format(state.elapsedMs / 1000f)}s" +
+                statusView.text = "HTTP ${state.httpStatus} · provider=$activeProviderLabel · model=${state.model ?: "-"} · 耗时 ${"%.2f".format(state.elapsedMs / 1000f)}s" +
                     (appliedNote?.let { " · $it" } ?: "")
                 setApplyButtonsEnabled(!applyGuard.applied, !applyGuard.applied)
                 cancelButton.text = "关闭"

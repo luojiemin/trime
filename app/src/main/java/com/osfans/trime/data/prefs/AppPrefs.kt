@@ -463,10 +463,24 @@ class AppPrefs(
         companion object {
             const val BASE_URL = "kimi_base_url"
             const val MODEL = "kimi_model"
+            const val CHAT_PROVIDER = "ai_chat_provider"
+            const val DEEPSEEK_BASE_URL = "deepseek_base_url"
+            const val DEEPSEEK_MODEL = "deepseek_model"
+            const val GEMINI_BASE_URL = "gemini_base_url"
+            const val GEMINI_MODEL = "gemini_model"
+            const val WENYAN_AI_ENABLED = "wenyan_ai_enabled"
+            const val WENYAN_AI_PROVIDER = "wenyan_ai_provider"
         }
 
         val baseUrl = string(BASE_URL, KimiConfig.DEFAULT_BASE_URL)
         val model = string(MODEL, KimiConfig.DEFAULT_MODEL)
+        val chatProvider = string(CHAT_PROVIDER, "kimi")
+        val deepseekBaseUrl = string(DEEPSEEK_BASE_URL, "https://api.deepseek.com")
+        val deepseekModel = string(DEEPSEEK_MODEL, "deepseek-flash")
+        val geminiBaseUrl = string(GEMINI_BASE_URL, "https://generativelanguage.googleapis.com/v1beta")
+        val geminiModel = string(GEMINI_MODEL, "gemini-2.5-flash")
+        val wenyanAiEnabled = bool(WENYAN_AI_ENABLED, false)
+        val wenyanAiProvider = string(WENYAN_AI_PROVIDER, "kimi")
     }
 
     class Voice(

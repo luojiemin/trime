@@ -193,6 +193,13 @@ class InputView(
 
     val keyboardView: View
     private lateinit var selectionBanner: TextView
+    private var lastKeyboardHeightPx = 0
+    private var wenyanAiExtraTopPx = 0
+    private val wenyanAiBar by lazy {
+        com.osfans.trime.ime.wenyan.WenyanAiBarController(di, service, scope, onBarHeightChanged = { extra ->
+            applyWenyanAiBarLayout(extra)
+        })
+    }
 
     /** Restyles colors after a scheme switch without rebuilding the view tree. */
     fun refreshColors() {
@@ -286,6 +293,14 @@ class InputView(
                     },
                 )
                 add(
+                    wenyanAiBar.root,
+                    lParams(matchParent, dp(34)) {
+                        below(inputBar.view)
+                        startOfParent()
+                        endOfParent()
+                    },
+                )
+                add(
                     p4BottomBar.marqueeView,
                     lParams(matchParent, dp(28)) {
                         above(bottomPaddingSpace)
@@ -324,8 +339,10 @@ class InputView(
         updateWindowViewHeightJob =
             service.lifecycleScope.launch {
                 keyboardWindow.currentKeyboardHeight.collect {
-                    windowManager.view.updateLayoutParams {
-                        height = it
+                    lastKeyboardHeightPx = it
+                    windowManager.view.updateLayoutParams<LayoutParams> {
+                        topMargin = wenyanAiExtraTopPx
+                        height = (it - wenyanAiExtraTopPx).coerceAtLeast(dp(120))
                     }
                 }
             }
@@ -429,9 +446,23 @@ class InputView(
     fun onInputSessionEnded() {
         TextSelectionMode.exit()
         voiceWindow.onInputSessionEnded()
+        runCatching { wenyanAiBar.onInputSessionEnded() }
+    }
+
+    private fun applyWenyanAiBarLayout(extraPx: Int) {
+        wenyanAiExtraTopPx = extraPx
+        windowManager.view.updateLayoutParams<LayoutParams> {
+            topMargin = extraPx
+            if (lastKeyboardHeightPx > 0) {
+                height = (lastKeyboardHeightPx - extraPx).coerceAtLeast(dp(120))
+            }
+        }
     }
 
     override fun handleRimeMessage(it: RimeMessage<*>) {
+        if (it is RimeMessage.CompositionMessage || it is RimeMessage.SchemaMessage || it is RimeMessage.StatusMessage) {
+            runCatching { wenyanAiBar.onRimeUpdate() }
+        }
         when (it) {
             is RimeMessage.SchemaMessage -> {
                 broadcaster.onRimeSchemaUpdated(it.data)
@@ -479,6 +510,7 @@ class InputView(
     fun handleInlineSuggestions(response: InlineSuggestionsResponse): Boolean = inputBar.handleInlineSuggestions(response)
 
     override fun onDetachedFromWindow() {
+        runCatching { wenyanAiBar.destroy() }
         TextSelectionMode.onChanged = null
         aiCardController.onViewDestroyed()
         ViewCompat.setOnApplyWindowInsetsListener(this, null)
