@@ -99,6 +99,39 @@ object MarkdownTodoParser {
 
     fun normalizeTodoInput(text: String): String = cleanLine(text)
 
+    fun appendMarkdownBlock(content: String, block: String): String? {
+        val normalized = block.replace("\r\n", "\n").replace('\r', '\n').trim()
+        if (normalized.isEmpty()) return null
+        val clean = normalized.split('\n').joinToString("\n") { line -> line.trimEnd() }
+        val eol = if (content.contains("\r\n")) "\r\n" else "\n"
+        val body = clean.replace("\n", eol)
+        val sep = when {
+            content.isEmpty() -> ""
+            content.endsWith("\n\n") -> ""
+            content.endsWith("\n") -> eol
+            else -> eol + eol
+        }
+        return "$content$sep$body$eol"
+    }
+
+    fun findUniqueTodo(content: String, fileName: String, matchText: String, lineIndexHint: Int = -1): TodoItem? {
+        val items = parse(fileName, "ai-plan", content)
+        if (lineIndexHint >= 0) {
+            val exact = items.firstOrNull { it.lineIndex == lineIndexHint }
+            if (exact != null) {
+                val q = cleanLine(matchText)
+                if (q.isEmpty() || exact.text.contains(q) || q.contains(exact.text)) return exact
+            }
+        }
+        val query = cleanLine(matchText)
+        if (query.isEmpty()) return null
+        val exactMatches = items.filter { it.text.trim() == query }
+        if (exactMatches.size == 1) return exactMatches.first()
+        if (exactMatches.size > 1) return null
+        val fuzzy = items.filter { (it.text.length >= 2 && query.contains(it.text)) || (query.length >= 2 && it.text.contains(query)) }
+        return if (fuzzy.size == 1) fuzzy.first() else null
+    }
+
     private fun cleanLine(text: String): String = text.replace(Regex("\\s*[\\r\\n]+\\s*"), " ").trim()
 
     private fun appendLine(content: String, lineToAppend: String): String {

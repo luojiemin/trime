@@ -16,7 +16,13 @@ class ObsidianAiToolPlanTest :
 
         given("ObsidianAiToolPlan structured allowlist and path boundary") {
             then("allowlist only exposes three safe note tools and never arbitrary write or code execution") {
-                ObsidianAiToolPlan.Tool.entries.map { it.wire } shouldBe listOf("append_inbox_todo", "append_daily_note", "create_note")
+                ObsidianAiToolPlan.Tool.entries.map { it.wire } shouldBe listOf(
+                    "append_inbox_todo",
+                    "append_daily_note",
+                    "toggle_todo",
+                    "append_markdown",
+                    "create_note",
+                )
             }
 
             then("valid append_inbox_todo builds preview with normalized text and trailing newline") {

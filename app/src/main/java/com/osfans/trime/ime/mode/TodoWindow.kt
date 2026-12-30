@@ -42,6 +42,7 @@ class TodoWindow(di: DI) :
     private val scope: ThemeScope by instance()
     private val service: TrimeInputMethodService by instance()
     private val p4DispatchController: P4DispatchController by instance()
+    private val aiCardController: com.osfans.trime.ime.ai.AiCardController by instance()
 
     override val title: String = "待办"
 
@@ -82,6 +83,7 @@ class TodoWindow(di: DI) :
                 "存日记" to { p4DispatchController.saveDailyNote() },
                 "刷新" to { onRefreshClicked() },
                 "新增待办" to { onAddClicked() },
+                "AI 写库" to { aiCardController.start("ob_tool") },
                 "选 Vault" to { AppUtils.launchMainToObsidian(service) },
             )
             labels.forEach { (label, action) ->

@@ -9,7 +9,7 @@ import java.security.MessageDigest
 import java.util.TimeZone
 
 /**
- * Offline safety boundary for future "Ask AI edits Obsidian" tools.
+ * Offline safety boundary for "Ask AI edits Obsidian" tools.
  * The model may only produce a structured request for allowlisted tools inside the already-selected Vault.
  * Execution requires a user-previewed, expiring, single-use confirmation token and never runs model-supplied code or paths.
  */
@@ -21,6 +21,8 @@ object ObsidianAiToolPlan {
     enum class Tool(val wire: String) {
         APPEND_INBOX_TODO("append_inbox_todo"),
         APPEND_DAILY_NOTE("append_daily_note"),
+        TOGGLE_TODO("toggle_todo"),
+        APPEND_MARKDOWN("append_markdown"),
         CREATE_NOTE("create_note"),
     }
 
@@ -29,6 +31,9 @@ object ObsidianAiToolPlan {
         val vaultTreeUri: String,
         val relativePath: String,
         val text: String,
+        val targetChecked: Boolean = true,
+        val todoMatchText: String = "",
+        val todoLineIndex: Int = -1,
     )
 
     data class Plan(
@@ -41,6 +46,7 @@ object ObsidianAiToolPlan {
         val previewSummary: String,
         val createdAtMs: Long,
         val expiresAtMs: Long,
+        val fileExisted: Boolean = true,
     )
 
     sealed class PlanResult {
@@ -56,6 +62,22 @@ object ObsidianAiToolPlan {
         data class Rejected(val reason: String) : ExecutionResult()
     }
 
+    fun resolveTargetRelativePath(
+        req: Request,
+        inboxPath: String,
+        dailyPath: String,
+        nowMs: Long,
+        timeZone: TimeZone = TimeZone.getDefault(),
+    ): String {
+        val raw = when (req.tool) {
+            Tool.APPEND_INBOX_TODO -> inboxPath
+            Tool.APPEND_DAILY_NOTE -> dailyPath
+            Tool.TOGGLE_TODO -> req.relativePath.trim().ifBlank { inboxPath }
+            Tool.APPEND_MARKDOWN, Tool.CREATE_NOTE -> req.relativePath
+        }
+        return ObsidianRelativePath.resolveRelativePath(raw, nowMs, timeZone)
+    }
+
     fun buildPlan(
         req: Request,
         selectedVaultTreeUri: String,
@@ -64,47 +86,73 @@ object ObsidianAiToolPlan {
         nowMs: Long,
         timeZone: TimeZone = TimeZone.getDefault(),
         ttlMs: Long = DEFAULT_TTL_MS,
+        resolvedInboxPath: String = ObsidianRelativePath.DEFAULT_INBOX_TEMPLATE,
+        resolvedDailyPath: String = ObsidianRelativePath.DEFAULT_DAILY_TEMPLATE,
     ): PlanResult {
         if (selectedVaultTreeUri.isBlank()) return PlanResult.Refused("当前未选择已授权 Vault")
         if (req.vaultTreeUri.isBlank() || req.vaultTreeUri != selectedVaultTreeUri) {
             return PlanResult.Refused("请求目标 Vault 与当前已选 Vault 不一致，禁止跨库写入")
         }
         val rel = try {
-            ObsidianRelativePath.resolveRelativePath(req.relativePath, nowMs, timeZone)
+            resolveTargetRelativePath(req, resolvedInboxPath, resolvedDailyPath, nowMs, timeZone)
         } catch (e: Exception) {
             return PlanResult.Refused("相对路径不安全：${e.message ?: "非法路径"}")
         }
         if (!rel.endsWith(".md", ignoreCase = true)) {
             return PlanResult.Refused("仅允许写入 Vault 内 Markdown（.md）文件")
         }
-        val limit = if (req.tool == Tool.CREATE_NOTE) MAX_NOTE_CHARS else MAX_SHORT_TEXT_CHARS
-        if (req.text.length > limit) return PlanResult.Refused("写入内容超长（>$limit 字符），拒绝执行")
+        val limit = if (req.tool == Tool.CREATE_NOTE || req.tool == Tool.APPEND_MARKDOWN) MAX_NOTE_CHARS else MAX_SHORT_TEXT_CHARS
+        if (req.tool != Tool.TOGGLE_TODO && req.text.length > limit) return PlanResult.Refused("写入内容超长（>$limit 字符），拒绝执行")
+        if (req.todoMatchText.length > MAX_SHORT_TEXT_CHARS) return PlanResult.Refused("待办定位文字超长，拒绝执行")
 
         val before = existingFileText.orEmpty()
-        val after = when (req.tool) {
-            Tool.APPEND_INBOX_TODO -> MarkdownTodoParser.appendCheckboxItem(before, req.text)
-                ?: return PlanResult.Refused("待办内容为空或不可写入")
+        val after: String
+        val previewSummary: String
+        when (req.tool) {
+            Tool.APPEND_INBOX_TODO -> {
+                after = MarkdownTodoParser.appendCheckboxItem(before, req.text)
+                    ?: return PlanResult.Refused("待办内容为空或不可写入")
+                previewSummary = "向 Inbox $rel 新增待办：${MarkdownTodoParser.normalizeTodoInput(req.text)}"
+            }
 
-            Tool.APPEND_DAILY_NOTE -> MarkdownTodoParser.appendNoteLine(before, req.text)
-                ?: return PlanResult.Refused("日记内容为空或不可写入")
+            Tool.APPEND_DAILY_NOTE -> {
+                after = MarkdownTodoParser.appendNoteLine(before, req.text)
+                    ?: return PlanResult.Refused("日记内容为空或不可写入")
+                previewSummary = "向当天日记 $rel 追加日记行：${MarkdownTodoParser.normalizeTodoInput(req.text)}"
+            }
+
+            Tool.APPEND_MARKDOWN -> {
+                after = MarkdownTodoParser.appendMarkdownBlock(before, req.text)
+                    ?: return PlanResult.Refused("追加内容为空或不可写入")
+                previewSummary = "向指定笔记 $rel 追加内容（${MarkdownTodoParser.normalizeTodoInput(req.text).take(60)}）"
+            }
+
+            Tool.TOGGLE_TODO -> {
+                if (before.isEmpty()) return PlanResult.Refused("目标文件 $rel 不存在或为空，无法勾选待办")
+                val item = MarkdownTodoParser.findUniqueTodo(before, rel, req.todoMatchText, req.todoLineIndex)
+                    ?: return PlanResult.Refused("在 $rel 中未找到唯一匹配的待办（匹配文字：「${req.todoMatchText}」，行号：${req.todoLineIndex}），请补充精确待办文字")
+                if (item.checked == req.targetChecked) {
+                    return PlanResult.Refused("该待办已是目标状态（${if (req.targetChecked) "已勾选" else "未勾选"}），无需重复写入")
+                }
+                after = MarkdownTodoParser.toggle(before, item, req.targetChecked)
+                    ?: return PlanResult.Refused("待办行在外部已变动或无法安全定位，拒绝勾选")
+                previewSummary = "在 $rel 第 ${item.lineIndex + 1} 行${if (req.targetChecked) "勾选" else "取消勾选"}待办：${item.text}"
+            }
 
             Tool.CREATE_NOTE -> {
                 if (fileExists && before.isNotEmpty()) return PlanResult.Refused("目标文件已存在且非空，禁止 AI 覆盖已有笔记")
                 if (req.text.isBlank()) return PlanResult.Refused("新建笔记内容为空")
-                req.text
+                after = req.text
+                previewSummary = "在 $rel 新建笔记（${req.text.length} 字符），不会覆盖已有非空文件"
             }
         }
-        if (after.length > before.length + limit + 16) {
+        val growthCap = if (req.tool == Tool.TOGGLE_TODO) 8 else limit + 16
+        if (after.length > before.length + growthCap || after.length > 2_000_000) {
             return PlanResult.Refused("预计写入量超出上限")
         }
 
-        val canonical = canonicalPayload(req.vaultTreeUri, req.tool, rel, before, after, nowMs, nowMs + ttlMs)
+        val canonical = canonicalPayload(req.vaultTreeUri, req.tool, rel, before, after, fileExists, nowMs, nowMs + ttlMs)
         val planId = sha256Hex(canonical)
-        val previewSummary = when (req.tool) {
-            Tool.APPEND_INBOX_TODO -> "向 $rel 追加待办：${MarkdownTodoParser.normalizeTodoInput(req.text)}"
-            Tool.APPEND_DAILY_NOTE -> "向 $rel 追加日记行：${MarkdownTodoParser.normalizeTodoInput(req.text)}"
-            Tool.CREATE_NOTE -> "在 $rel 新建笔记（${req.text.length} 字符），不会覆盖已有非空文件"
-        }
         val plan = Plan(
             planId = planId,
             vaultTreeUri = req.vaultTreeUri,
@@ -115,8 +163,38 @@ object ObsidianAiToolPlan {
             previewSummary = previewSummary,
             createdAtMs = nowMs,
             expiresAtMs = nowMs + ttlMs,
+            fileExisted = fileExists,
         )
         return PlanResult.Ready(plan, userTokenFor(plan))
+    }
+
+    fun diffPreview(before: String, after: String, maxLines: Int = 24): String {
+        val a = before.split('\n')
+        val b = after.split('\n')
+        val lines = mutableListOf<String>()
+        var i = 0
+        var j = 0
+        while ((i < a.size || j < b.size) && lines.size < maxLines) {
+            val la = a.getOrNull(i)
+            val lb = b.getOrNull(j)
+            when {
+                la != null && lb != null && la == lb -> {
+                    i++
+                    j++
+                }
+
+                la != null && (lb == null || !b.subList(j, minOf(b.size, j + 4)).contains(la)) -> {
+                    lines.add("- ${la.take(80)}")
+                    i++
+                }
+
+                lb != null -> {
+                    lines.add("+ ${lb.take(80)}")
+                    j++
+                }
+            }
+        }
+        return if (lines.isEmpty()) "（内容无变化）" else lines.joinToString("\n") + if (lines.size >= maxLines) "\n…（差异过长已截断）" else ""
     }
 
     fun userTokenFor(plan: Plan): String = sha256Hex(
@@ -126,6 +204,7 @@ object ObsidianAiToolPlan {
             plan.relativePath,
             plan.beforeText,
             plan.afterText,
+            plan.fileExisted,
             plan.createdAtMs,
             plan.expiresAtMs,
         ),
@@ -137,11 +216,21 @@ object ObsidianAiToolPlan {
         rel: String,
         before: String,
         after: String,
+        fileExisted: Boolean,
         createdAt: Long,
         expiresAt: Long,
-    ): String = listOf(vault, tool.wire, rel, before.hashCode().toString(), sha256Hex(after), createdAt.toString(), expiresAt.toString()).joinToString("|")
+    ): String = listOf(
+        vault,
+        tool.wire,
+        rel,
+        sha256Hex(before),
+        sha256Hex(after),
+        fileExisted.toString(),
+        createdAt.toString(),
+        expiresAt.toString(),
+    ).joinToString("|")
 
-    private fun sha256Hex(input: String): String = MessageDigest.getInstance("SHA-256")
+    internal fun sha256Hex(input: String): String = MessageDigest.getInstance("SHA-256")
         .digest(input.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }
 }
@@ -150,32 +239,71 @@ object ObsidianAiToolPlan {
 class ObsidianAiConfirmationLedger {
     private val consumedPlanIds = mutableSetOf<String>()
 
+    fun validateAndConsumeLocked(
+        plan: ObsidianAiToolPlan.Plan,
+        token: String,
+        selectedVaultTreeUriNow: String,
+        nowMs: Long,
+        expectedSessionToken: String? = null,
+        currentSessionToken: String? = expectedSessionToken,
+    ): String? {
+        if (plan.vaultTreeUri != selectedVaultTreeUriNow) {
+            return "预览后已切换 Vault，拒绝执行旧计划"
+        }
+        if (nowMs < plan.createdAtMs || nowMs > plan.expiresAtMs) {
+            return "确认预览已过期，请重新生成并确认"
+        }
+        if (token != ObsidianAiToolPlan.userTokenFor(plan)) {
+            return "确认凭证与计划内容不匹配，禁止未确认或篡改后执行"
+        }
+        if (expectedSessionToken != null && currentSessionToken != expectedSessionToken) {
+            return "输入会话已变化，拒绝写入，请重新生成并确认"
+        }
+        if (plan.planId in consumedPlanIds) {
+            return "该确认已消费过，禁止重放执行"
+        }
+        consumedPlanIds.add(plan.planId)
+        return null
+    }
+
     @Synchronized
     fun confirmAndExecute(
         plan: ObsidianAiToolPlan.Plan,
         token: String,
         selectedVaultTreeUriNow: String,
         nowMs: Long,
+        expectedSessionToken: String? = null,
+        currentSessionToken: String? = expectedSessionToken,
         executor: (ObsidianAiToolPlan.Plan) -> Unit,
     ): ObsidianAiToolPlan.ExecutionResult {
-        if (plan.vaultTreeUri != selectedVaultTreeUriNow) {
-            return ObsidianAiToolPlan.ExecutionResult.Rejected("预览后已切换 Vault，拒绝执行旧计划")
-        }
-        if (nowMs < plan.createdAtMs || nowMs > plan.expiresAtMs) {
-            return ObsidianAiToolPlan.ExecutionResult.Rejected("确认预览已过期，请重新生成并确认")
-        }
-        if (token != ObsidianAiToolPlan.userTokenFor(plan)) {
-            return ObsidianAiToolPlan.ExecutionResult.Rejected("确认凭证与计划内容不匹配，禁止未确认或篡改后执行")
-        }
-        if (plan.planId in consumedPlanIds) {
-            return ObsidianAiToolPlan.ExecutionResult.Rejected("该确认已消费过，禁止重放执行")
-        }
-        consumedPlanIds.add(plan.planId)
+        val error = validateAndConsumeLocked(plan, token, selectedVaultTreeUriNow, nowMs, expectedSessionToken, currentSessionToken)
+        if (error != null) return ObsidianAiToolPlan.ExecutionResult.Rejected(error)
         return try {
             executor(plan)
             ObsidianAiToolPlan.ExecutionResult.Executed(plan.planId)
         } catch (e: Exception) {
             ObsidianAiToolPlan.ExecutionResult.Rejected("执行失败：${e.message ?: e.javaClass.simpleName}")
+        }
+    }
+
+    suspend fun confirmAndExecuteSuspend(
+        plan: ObsidianAiToolPlan.Plan,
+        token: String,
+        selectedVaultTreeUriNow: String,
+        nowMs: Long,
+        expectedSessionToken: String? = null,
+        currentSessionToken: String? = expectedSessionToken,
+        executor: suspend (ObsidianAiToolPlan.Plan) -> Unit,
+    ): ObsidianAiToolPlan.ExecutionResult {
+        val error = synchronized(this) {
+            validateAndConsumeLocked(plan, token, selectedVaultTreeUriNow, nowMs, expectedSessionToken, currentSessionToken)
+        }
+        if (error != null) return ObsidianAiToolPlan.ExecutionResult.Rejected(error)
+        return try {
+            executor(plan)
+            ObsidianAiToolPlan.ExecutionResult.Executed(plan.planId)
+        } catch (e: Exception) {
+            ObsidianAiToolPlan.ExecutionResult.Rejected("执行失败（未写入或写入被安全闸拒绝）：${e.message ?: e.javaClass.simpleName}")
         }
     }
 }

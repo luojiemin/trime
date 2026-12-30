@@ -980,6 +980,7 @@ preset_keys:
   Cycle_time_format: {label: 切格式, command: insert_time, option: cycle}
   Kimi_polish: {label: 润色, command: kimi_ai, option: polish}
   Kimi_ask: {label: 问AI, command: kimi_ai, option: ask}
+  Kimi_ob_tool: {label: AI写库, command: kimi_ai, option: ob_tool}
   Toolbar_clipboard: {label: 剪贴板, command: clipboard_window, option: '0'}
   Select_word: {label: 选词, command: select_text, option: word}
   Select_sentence: {label: 选句, command: select_text, option: sentence}

@@ -240,6 +240,47 @@ class ObsidianSafTodoSource(
         return true
     }
 
+    fun selectedTreeUriString(): String = prefs.treeUri.getValue()
+
+    /** Pure SAF read for preview: never creates folders or files. Pair.first = file exists. */
+    suspend fun readRelativeForPreview(relPath: String): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val tree = requireAuthorizedTree()
+        val canonical = try {
+            ObsidianRelativePath.resolveRelativePath(relPath)
+        } catch (e: ObsidianPathException) {
+            throw ObsidianVaultException("相对路径不安全：${e.message}")
+        }
+        if (!canonical.endsWith(".md", ignoreCase = true)) throw ObsidianVaultException("仅允许读取 Markdown（.md）文件")
+        val doc = findExistingDocument(tree, canonical) ?: return@withContext false to ""
+        true to readText(doc.uri)
+    }
+
+    /** Snapshot-checked write of a user-confirmed plan. Refuses any external change since preview. */
+    suspend fun writePlannedAfterText(plan: ObsidianAiToolPlan.Plan): Unit = mutex.withLock {
+        withContext(Dispatchers.IO) {
+            if (plan.vaultTreeUri != prefs.treeUri.getValue()) throw ObsidianVaultException("目标 Vault 已变化，拒绝写入")
+            val tree = requireAuthorizedTree()
+            val canonical = try {
+                ObsidianRelativePath.resolveRelativePath(plan.relativePath)
+            } catch (e: ObsidianPathException) {
+                throw ObsidianVaultException("相对路径不安全：${e.message}")
+            }
+            if (canonical != plan.relativePath || !canonical.endsWith(".md", ignoreCase = true)) {
+                throw ObsidianVaultException("计划相对路径非规范 .md 路径，拒绝写入")
+            }
+            val existing = findExistingDocument(tree, canonical)
+            if (plan.fileExisted) {
+                if (existing == null || readText(existing.uri) != plan.beforeText) {
+                    throw ObsidianVaultException("文件快照自预览后已变化或被删除，拒绝写入（请重新预览）")
+                }
+            } else if (existing != null) {
+                throw ObsidianVaultException("目标文件在预览后被外部创建，快照已变化，拒绝覆盖")
+            }
+            val doc = findOrCreateDocument(tree, canonical)
+            writeText(doc.uri, plan.afterText)
+        }
+    }
+
     private fun cleanSingleLine(text: String, emptyMessage: String): String {
         val clean = text.replace(Regex("\\s*[\\r\\n]+\\s*"), " ").trim()
         if (clean.isEmpty()) throw ObsidianVaultException(emptyMessage)
