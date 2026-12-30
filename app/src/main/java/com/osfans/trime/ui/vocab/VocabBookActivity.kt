@@ -73,6 +73,7 @@ class VocabBookActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         repo = VocabBookRuntime.repository(applicationContext)
         window.statusBarColor = bgColor()
+        androidx.core.view.WindowInsetsControllerCompat(window, window.decorView).isAppearanceLightStatusBars = !dark
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
