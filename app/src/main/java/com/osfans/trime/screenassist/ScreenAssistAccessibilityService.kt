@@ -762,6 +762,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun shutdownAssistantViews(reason: String) {
+        applyAccessibilityEventDormancy(true)
         webFetchJob?.cancel()
         webFetchJob = null
         vocabAiJob?.cancel()
@@ -2389,6 +2390,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             .put("jarvisVoiceMicActive", jarvisVoiceController?.debugMicActive() == true)
             .put("jarvisVoiceTtsActive", jarvisVoiceController?.debugTtsActive() == true)
             .put("jarvisVoiceSessionActive", jarvisVoiceController?.debugSessionActive() == true)
+            .put("jarvisVoiceStatusNote", jarvisVoiceController?.debugStatusNote() ?: "")
             .put("jarvisVisionSectionVisible", jarvisVisionController?.debugIsSectionVisible() == true)
             .put("jarvisVisionHasPendingImage", jarvisVisionController?.debugHasPendingImage() == true)
             .put("jarvisVisionMaxEdge", jarvisVisionController?.debugPendingImageMaxEdge() ?: 0)

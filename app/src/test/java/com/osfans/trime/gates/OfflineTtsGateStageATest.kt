@@ -9,6 +9,7 @@ import com.osfans.trime.jarvis.voice.OfflineTtsPolicy
 import com.osfans.trime.jarvis.voice.VoiceDialogStateMachine
 import io.kotest.core.spec.style.BehaviorSpec
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 
@@ -89,6 +90,44 @@ class OfflineTtsGateStageATest :
                     t shouldNotContain "Timber."
                 }
                 readMainSource("AndroidManifest.xml") shouldNotContain "foregroundServiceType=\"microphone\""
+            }
+
+            then("偏好关闭路径 shutdownAssistantViews 也必须调用 setServiceInfo 休眠（防 prefChangeListener 漏清零 eventTypes）") {
+                val sa = readMainSource("java/com/osfans/trime/screenassist/ScreenAssistAccessibilityService.kt")
+                val shutBody = sa.substringAfter("private fun shutdownAssistantViews(").substringBefore("fun exitScreenAssistantCompletely")
+                shutBody shouldContain "applyAccessibilityEventDormancy(true)"
+                val listenerBody = sa.substringAfter("private val prefChangeListener =").substringBefore("override fun onServiceConnected()")
+                listenerBody shouldContain "shutdownAssistantViews"
+                val dormBody = sa.substringAfter("private fun applyAccessibilityEventDormancy(").substringBefore("private fun updateBubbleVisibility()")
+                dormBody shouldContain "info.eventTypes = 0"
+                dormBody shouldContain "info.flags = 0"
+            }
+
+            then("FileAiHistoryRepository 落盘语音文字标签 UTF-8 可读且不存音频") {
+                val dir = gateTempDir("voice-file-persist")
+                try {
+                    val repo = com.osfans.trime.ime.ai.session.FileAiHistoryRepository(java.io.File(dir, "ai_history"))
+                    repo.upsert(
+                        com.osfans.trime.ime.ai.session.AiChatSession(
+                            sessionId = "vtest-1",
+                            mode = "screen_text",
+                            title = "[语音对话] 春天是什么季节",
+                            createdAtMs = System.currentTimeMillis(),
+                            updatedAtMs = System.currentTimeMillis(),
+                            provider = "kimi",
+                            model = "k3.2-flash",
+                            messages = listOf(
+                                com.osfans.trime.ime.ai.provider.AiChatMessage(role = "user", content = "[语音对话] 春天是什么季节"),
+                                com.osfans.trime.ime.ai.provider.AiChatMessage(role = "assistant", content = "春天是万物复苏的季节。"),
+                            ),
+                        ),
+                    ) shouldNotBe null
+                    val raw = java.io.File(dir, "ai_history/ai_chat_history.json").readText(Charsets.UTF_8)
+                    raw shouldContain "语音对话"
+                    raw shouldNotContain "data:image"
+                } finally {
+                    dir.deleteRecursively()
+                }
             }
         }
     })

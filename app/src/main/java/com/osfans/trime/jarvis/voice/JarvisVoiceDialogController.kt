@@ -210,6 +210,9 @@ class JarvisVoiceDialogController(
 
     private fun dispatch(event: VoiceDialogStateMachine.Event) {
         if (released) return
+        if (event is VoiceDialogStateMachine.Event.AsrFailed) {
+            callbacks.onVoiceDebugEvent("voice_asr_error", event.reason.take(30), 0)
+        }
         val tr = VoiceDialogStateMachine.reduce(state, event)
         state = tr.state
 
@@ -348,7 +351,7 @@ class JarvisVoiceDialogController(
                 is AiSessionResult.Ok -> {
                     callbacks.onSessionUpdated(result.session)
                     callbacks.showAnswerText(result.answerText, false)
-                    callbacks.onVoiceDebugEvent("voice_ai_done", result.finishReason ?: "ok", result.answerText.length)
+                    callbacks.onVoiceDebugEvent("voice_ai_done", "${result.finishReason ?: "ok"};persisted=${result.persisted}", result.answerText.length)
                     dispatch(VoiceDialogStateMachine.Event.AiCompleted(result.answerText, gen))
                 }
 
@@ -447,6 +450,8 @@ class JarvisVoiceDialogController(
     fun debugTtsActive(): Boolean = state.ttsActive
 
     fun debugSessionActive(): Boolean = state.sessionActive
+
+    fun debugStatusNote(): String = state.statusNote
 
     fun debugInjectSyntheticTranscript(text: String) {
         if (released || text.isBlank()) return
