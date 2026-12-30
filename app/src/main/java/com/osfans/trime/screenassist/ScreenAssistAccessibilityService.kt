@@ -130,6 +130,13 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     private var currentPlan: ScreenSendPlan? = null
     private var forceTextFromScreenFlag = false
     private var cachedSummary = ""
+    private var cachedSelectedText = ""
+    private var cachedFocusedTexts: List<String> = emptyList()
+    private var contextChipView: TextView? = null
+    private var contextPreviewView: TextView? = null
+    private var contextPreviewBox: ScrollView? = null
+    private var contextPreviewExpanded: Boolean = false
+    private var currentContextDecision: ScreenTextContextPolicy.TextContextDecision? = null
     private var cachedJpegBytes: ByteArray? = null
     private var cachedThumb: Bitmap? = null
     private var cachedPkg = ""
@@ -597,12 +604,19 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         expandSessionBtn = null
         continueTruncBtn = null
         snapshotUpdateBtn = null
+        contextChipView = null
+        contextPreviewView = null
+        contextPreviewBox = null
+        contextPreviewExpanded = false
+        currentContextDecision = null
     }
 
     private fun clearCachedData() {
         cachedJpegBytes = null
         cachedThumb = null
         cachedSummary = ""
+        cachedSelectedText = ""
+        cachedFocusedTexts = emptyList()
         thumbView?.setImageDrawable(null)
     }
 
@@ -631,6 +645,8 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         val pkg: String,
         val inputType: Int,
         val focusedPassword: Boolean,
+        val selectedText: String = "",
+        val focusedTexts: List<String> = emptyList(),
     )
 
     private fun readActiveAppWindow(): NodeSnapshot {
@@ -647,7 +663,8 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         var focusedPwd = false
         val q = ArrayDeque<AccessibilityNodeInfo>()
         q.add(root)
-        while (q.isNotEmpty() && count < 360 && out.length < 9000) {
+        val nodeInfos = mutableListOf<ScreenTextContextPolicy.NodeTextInfo>()
+        while (q.isNotEmpty() && count < 360) {
             val node = q.removeFirst()
             try {
                 count++
@@ -656,8 +673,23 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                     inputType = node.inputType
                     focusedPwd = isPwd || ScreenSafetyGate.isPasswordInputType(inputType)
                 }
-                val text = if (isPwd) null else node.text?.toString()?.trim()
-                if (ScreenSafetyGate.shouldCollectNodeText(isPwd, text)) {
+                val rawText = if (isPwd) null else node.text?.toString()
+                if (!isPwd) {
+                    val sPos = runCatching { node.textSelectionStart }.getOrDefault(-1)
+                    val ePos = runCatching { node.textSelectionEnd }.getOrDefault(-1)
+                    nodeInfos.add(
+                        ScreenTextContextPolicy.NodeTextInfo(
+                            text = rawText,
+                            isPassword = false,
+                            isFocused = node.isFocused,
+                            selectionStart = sPos,
+                            selectionEnd = ePos,
+                            isSelected = runCatching { node.isSelected }.getOrDefault(false),
+                        ),
+                    )
+                }
+                val text = rawText?.trim()
+                if (ScreenSafetyGate.shouldCollectNodeText(isPwd, text) && out.length < 9_000) {
                     val clean = text!!.replace(Regex("\\s+"), " ").take(160)
                     if (clean.length >= 2 && seen.add(clean)) out.append(clean).append('\n')
                 }
@@ -669,7 +701,14 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                 runCatching { node.recycle() }
             }
         }
-        return NodeSnapshot(out.toString().take(9000), rootPkg, inputType, focusedPwd)
+        return NodeSnapshot(
+            summary = out.toString().take(9_000),
+            pkg = rootPkg,
+            inputType = inputType,
+            focusedPassword = focusedPwd,
+            selectedText = ScreenTextContextPolicy.extractSelection(nodeInfos),
+            focusedTexts = ScreenTextContextPolicy.focusedTextsFromNodes(nodeInfos),
+        )
     }
 
     private fun buildGateContext(
@@ -732,6 +771,8 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         cachedInputType = snap.inputType
         cachedFocusedPassword = snap.focusedPassword
         cachedSummary = snap.summary
+        cachedSelectedText = snap.selectedText
+        cachedFocusedTexts = snap.focusedTexts
         cachedJpegBytes = null
         cachedThumb = null
         cachedScreenshotError = null
@@ -1030,6 +1071,56 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         questionEdit = qe
         chatBox.addView(qe, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
+        val chip = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.rgb(170, 204, 255))
+            contentDescription = "screen_assist_context_chip"
+            isFocusable = false
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(36, 52, 82))
+                cornerRadius = dp(8).toFloat()
+            }
+            setOnClickListener { refreshTextContextPreview(refreshNodes = true) }
+        }
+        contextChipView = chip
+        chatBox.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+
+        val previewTv = TextView(this).apply {
+            textSize = 11f
+            setTextColor(Color.rgb(206, 214, 228))
+            setLineSpacing(0f, 1.1f)
+            contentDescription = "screen_assist_context_preview"
+            isFocusable = false
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(32, 36, 46))
+                cornerRadius = dp(8).toFloat()
+            }
+            setOnClickListener {
+                contextPreviewExpanded = !contextPreviewExpanded
+                renderCurrentContextPreview()
+            }
+        }
+        contextPreviewView = previewTv
+        val previewBox = ScrollView(this).apply {
+            isFocusable = false
+            addView(previewTv)
+        }
+        contextPreviewBox = previewBox
+        chatBox.addView(previewBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply { topMargin = dp(4) })
+
+        qe.addTextChangedListener(
+            object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    if (panelMode == ScreenPanelMode.ASK_TEXT) renderCurrentContextPreview()
+                }
+
+                override fun afterTextChanged(s: android.text.Editable?) = Unit
+            },
+        )
+
         val utilRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -1165,6 +1256,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             updateTabStyles()
             updateChatHistoryVisibility()
             updatePanelPositionForKeyboard()
+            if (panelMode == ScreenPanelMode.ASK_TEXT) refreshTextContextPreview(refreshNodes = true)
             if (panelMode == ScreenPanelMode.ASK_HISTORY) {
                 exitPromptEditing(hideKeyboard = true, reason = "open_history")
                 renderHistoryRows()
@@ -1512,6 +1604,9 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             .put("displayW", screenW)
             .put("displayH", displaySizePx().second)
             .put("statusText", statusView?.text?.toString() ?: "")
+            .put("contextChipVisible", contextChipView?.visibility == View.VISIBLE)
+            .put("contextChipText", contextChipView?.text?.toString() ?: "")
+            .put("contextPreviewText", contextPreviewView?.text?.toString() ?: "")
             .put("resultVisible", resultView?.visibility == View.VISIBLE)
             .put("resultTextLength", resultView?.text?.length ?: 0)
             .put(
@@ -1579,6 +1674,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             captureScreenForPanel(forceNewCapture = false)
         } else {
             refreshPreviewState()
+            if (newMode == ScreenPanelMode.ASK_TEXT) refreshTextContextPreview(refreshNodes = true) else renderCurrentContextPreview()
         }
     }
 
@@ -1589,6 +1685,68 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         updateChatHistoryVisibility()
         if (!keepSession) activeChatSession = null
         refreshPreviewState()
+        refreshTextContextPreview(refreshNodes = false)
+    }
+
+    private fun refreshTextContextPreview(refreshNodes: Boolean = false) {
+        if (panelMode != ScreenPanelMode.ASK_TEXT) {
+            contextChipView?.visibility = View.GONE
+            contextPreviewView?.visibility = View.GONE
+            contextPreviewBox?.visibility = View.GONE
+            return
+        }
+        if (refreshNodes) {
+            val snap = readActiveAppWindow()
+            cachedSelectedText = snap.selectedText
+            cachedFocusedTexts = snap.focusedTexts
+            cachedSummary = snap.summary
+            cachedInputType = snap.inputType
+            cachedFocusedPassword = snap.focusedPassword
+            if (snap.pkg.isNotBlank()) cachedPkg = snap.pkg
+            currentContextDecision = null
+        }
+        if (activeChatSession == null) {
+            currentContextDecision = ScreenTextContextPolicy.buildDecision(
+                cachedSelectedText,
+                cachedFocusedTexts,
+                cachedSummary,
+                questionEdit?.text?.toString().orEmpty(),
+            )
+        }
+        renderCurrentContextPreview()
+    }
+
+    private fun renderCurrentContextPreview() {
+        val chip = contextChipView ?: return
+        val pv = contextPreviewView ?: return
+        val box = contextPreviewBox
+        if (panelMode != ScreenPanelMode.ASK_TEXT) {
+            chip.visibility = View.GONE
+            pv.visibility = View.GONE
+            box?.visibility = View.GONE
+            return
+        }
+        chip.visibility = View.VISIBLE
+        pv.visibility = View.VISIBLE
+        box?.visibility = View.VISIBLE
+        box?.updateLayoutParams<LinearLayout.LayoutParams> { height = if (contextPreviewExpanded) dp(140) else dp(56) }
+        val session = activeChatSession?.takeIf { it.messages.isNotEmpty() }
+        if (session != null) {
+            val src = ScreenTextContextPolicy.sourceForSessionFirstMessage(session)
+            chip.text = ScreenTextContextPolicy.sessionFollowupChipText(src)
+            val (shortP, fullP) = ScreenTextContextPolicy.sessionContextPreviews(session)
+            pv.text = if (contextPreviewExpanded) "$fullP\n（点此处折叠预览）" else "$shortP\n（会话已存文字上下文，点展开查看）"
+        } else {
+            val d = currentContextDecision ?: ScreenTextContextPolicy.buildDecision(
+                cachedSelectedText,
+                cachedFocusedTexts,
+                cachedSummary,
+                questionEdit?.text?.toString().orEmpty(),
+            )
+            currentContextDecision = d
+            chip.text = d.chipText
+            pv.text = ScreenTextContextPolicy.previewText(d, contextPreviewExpanded)
+        }
     }
 
     private fun applyPlanToPanel(plan: ScreenSendPlan, overrideMsg: String? = null) {
@@ -1604,11 +1762,17 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             }
         }
         questionEdit?.let { qe ->
-            if (isTextMode) qe.hint = "输入要问的问题（只发文字）" else qe.hint = "输入问题（支持中文、多行）"
+            if (isTextMode) qe.hint = "输入问题（默认“解释一下”直接作用于选区/当前页文字）" else qe.hint = "输入问题（支持中文、多行）"
         }
+        renderCurrentContextPreview()
         val msg = overrideMsg ?: when {
-            panelMode == ScreenPanelMode.ASK_TEXT -> "仅发送你输入的问题"
+            panelMode == ScreenPanelMode.ASK_TEXT -> {
+                val src = currentContextDecision?.source ?: TextContextSource.MANUAL_ONLY
+                if (src != TextContextSource.MANUAL_ONLY) "将发送${src.chipLabel}上下文（纯文本无截图），确认后外发" else "仅发送你输入的问题"
+            }
+
             plan.allowed -> conciseMessageFor("ok", plan.message)
+
             else -> plan.message
         }
         statusView?.text = msg
@@ -1762,22 +1926,33 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             null
         }
         val hasSummaryContext = source == AiSessionSource.SCREEN_IMAGE || plan.includeSummaryInPrompt || kind == AiTurnKind.UPDATE_SNAPSHOT
+        val initialTextDecision = if (kind == AiTurnKind.NEW_TOPIC && panelMode == ScreenPanelMode.ASK_TEXT) {
+            val summaryForDecision = liveSnap.summary.ifBlank { cachedSummary }
+            ScreenTextContextPolicy.buildDecision(liveSnap.selectedText, liveSnap.focusedTexts, summaryForDecision, q)
+        } else {
+            null
+        }
         val modelUserText = when (kind) {
             AiTurnKind.FOLLOW_UP -> q
 
             AiTurnKind.EXPAND, AiTurnKind.CONTINUE_TRUNCATED -> q
 
-            else -> if (hasSummaryContext) {
-                ScreenPromptBuilder.buildUserPayload(cachedSummary, q)
-            } else {
-                ScreenSendPlanner.userPromptFor(ScreenSendKind.TEXT_ONLY_USER, "", q)
+            else -> when {
+                initialTextDecision != null && initialTextDecision.source != TextContextSource.MANUAL_ONLY -> ScreenTextContextPolicy.modelPromptFor(initialTextDecision, q)
+                hasSummaryContext -> ScreenPromptBuilder.buildUserPayload(cachedSummary, q)
+                else -> ScreenSendPlanner.userPromptFor(ScreenSendKind.TEXT_ONLY_USER, "", q)
             }
         }
         val storeUserText = when (kind) {
             AiTurnKind.FOLLOW_UP -> q
-            else -> if (hasSummaryContext) ScreenPromptBuilder.buildUserPayload(cachedSummary, q) else q
+
+            else -> when {
+                initialTextDecision != null -> modelUserText
+                hasSummaryContext -> ScreenPromptBuilder.buildUserPayload(cachedSummary, q)
+                else -> q
+            }
         }
-        val basePromptKind = if (hasSummaryContext || source == AiSessionSource.SCREEN_IMAGE) {
+        val basePromptKind = if (hasSummaryContext || source == AiSessionSource.SCREEN_IMAGE || modelUserText.contains(ScreenPromptBuilder.START_MARK)) {
             ScreenSendKind.TEXT_ONLY_SCREEN_SUMMARY
         } else {
             ScreenSendKind.TEXT_ONLY_USER
@@ -2013,6 +2188,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             continueTruncBtn?.visibility = if (lastAnswerTruncated) View.VISIBLE else View.GONE
             statusView?.text = "已打开「${session.title}」（${session.source.label} · ${session.provider}/${session.model} · ${session.messages.size}条）· 点提示词输入追问或点「继续展开」"
             statusView?.setTextColor(Color.rgb(186, 193, 205))
+            renderCurrentContextPreview()
             copyButton?.isEnabled = lastResultText.isNotBlank()
             copyButton?.alpha = if (copyButton?.isEnabled == true) 1f else 0.4f
             exitPromptEditing(hideKeyboard = true, reason = "history_session_open")
