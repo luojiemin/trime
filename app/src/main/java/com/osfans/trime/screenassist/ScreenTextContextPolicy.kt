@@ -18,6 +18,8 @@ object ScreenTextContextPolicy {
     const val PREVIEW_COLLAPSED_CHARS = 60
     const val QUESTION_MAX_CHARS = 500
 
+    fun isSnapshotRefreshAllowed(mode: ScreenPanelMode): Boolean = mode == ScreenPanelMode.ASK_SCREEN
+
     data class NodeTextInfo(
         val text: String?,
         val isPassword: Boolean,

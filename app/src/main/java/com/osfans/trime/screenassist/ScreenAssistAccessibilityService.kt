@@ -1343,6 +1343,13 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         val isHistory = panelMode == ScreenPanelMode.ASK_HISTORY
         chatContainer?.visibility = if (isHistory) View.GONE else View.VISIBLE
         historyContainer?.visibility = if (isHistory) View.VISIBLE else View.GONE
+        updateSnapshotButtonVisibility()
+    }
+
+    private fun updateSnapshotButtonVisibility() {
+        val allowed = ScreenTextContextPolicy.isSnapshotRefreshAllowed(panelMode)
+        snapshotUpdateBtn?.visibility = if (allowed) View.VISIBLE else View.GONE
+        if (!allowed) pendingSnapshotRefresh = false
     }
 
     private fun focusHistorySearch() {
@@ -1689,6 +1696,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun refreshTextContextPreview(refreshNodes: Boolean = false) {
+        updateSnapshotButtonVisibility()
         if (panelMode != ScreenPanelMode.ASK_TEXT) {
             contextChipView?.visibility = View.GONE
             contextPreviewView?.visibility = View.GONE
@@ -1811,7 +1819,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun requestExplicitSnapshotUpdate() {
-        if (panelMode == ScreenPanelMode.ASK_HISTORY) return
+        if (!ScreenTextContextPolicy.isSnapshotRefreshAllowed(panelMode)) return
         pendingSnapshotRefresh = true
         val savedResult = lastResultText
         statusView?.text = "正在本地采集新屏幕快照预览…（点「发送」后才上传新图）"
@@ -1856,7 +1864,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         )
         val baseSession = activeChatSession?.takeIf { it.messages.isNotEmpty() }
         val kind = forcedKind ?: when {
-            pendingSnapshotRefresh && baseSession != null -> AiTurnKind.UPDATE_SNAPSHOT
+            pendingSnapshotRefresh && panelMode == ScreenPanelMode.ASK_SCREEN && baseSession != null -> AiTurnKind.UPDATE_SNAPSHOT
             baseSession != null && !forceTextFromScreen -> AiTurnKind.FOLLOW_UP
             else -> AiTurnKind.NEW_TOPIC
         }

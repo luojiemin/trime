@@ -95,6 +95,54 @@ class ScreenTextContextPolicyTest :
                 d.expandedPreview shouldContain "焦点核心段"
             }
 
+            then("更新屏幕快照仅允许问屏幕，问文字/问历史禁止且不覆盖选区语义，SCREEN_TEXT 首轮与追问均绝不带图") {
+                ScreenTextContextPolicy.isSnapshotRefreshAllowed(ScreenPanelMode.ASK_SCREEN) shouldBe true
+                ScreenTextContextPolicy.isSnapshotRefreshAllowed(ScreenPanelMode.ASK_TEXT) shouldBe false
+                ScreenTextContextPolicy.isSnapshotRefreshAllowed(ScreenPanelMode.ASK_HISTORY) shouldBe false
+
+                val firstTextTurn = com.osfans.trime.ime.ai.session.AiTurnPlanner.plan(
+                    com.osfans.trime.ime.ai.session.TurnPlanInput(
+                        existingSession = null,
+                        source = AiSessionSource.SCREEN_TEXT,
+                        userText = "带图参数也不附",
+                        storeUserText = "带图参数也不附",
+                        kind = AiTurnKind.NEW_TOPIC,
+                        length = AiAnswerLength.STANDARD,
+                        deepMode = false,
+                        provider = AiProviderId.KIMI,
+                        baseSystemPrompt = "base",
+                        attachImage = com.osfans.trime.ime.ai.provider.AiImagePart("image/jpeg", "SU1H"),
+                    ),
+                )
+                firstTextTurn.images shouldBe emptyList()
+
+                val sess = com.osfans.trime.ime.ai.session.AiChatSession(
+                    "st-follow",
+                    AiSessionSource.SCREEN_TEXT.wire,
+                    "t",
+                    1,
+                    2,
+                    "kimi",
+                    "k3.2-flash",
+                    messages = listOf(com.osfans.trime.ime.ai.provider.AiChatMessage(role = "user", content = "首轮上下文")),
+                )
+                val followTurn = com.osfans.trime.ime.ai.session.AiTurnPlanner.plan(
+                    com.osfans.trime.ime.ai.session.TurnPlanInput(
+                        existingSession = sess,
+                        source = AiSessionSource.SCREEN_TEXT,
+                        userText = "追问",
+                        storeUserText = "追问",
+                        kind = AiTurnKind.FOLLOW_UP,
+                        length = AiAnswerLength.STANDARD,
+                        deepMode = false,
+                        provider = AiProviderId.KIMI,
+                        baseSystemPrompt = "base",
+                        attachImage = com.osfans.trime.ime.ai.provider.AiImagePart("image/jpeg", "SU1H"),
+                    ),
+                )
+                followTurn.images shouldBe emptyList()
+            }
+
             then("③无选区且无页面文字时回退仅提问：上下文 0 字、chip 仅提问、提示词只发问题") {
                 val d = ScreenTextContextPolicy.buildDecision("", emptyList(), "   \n ", "")
                 d.source shouldBe TextContextSource.MANUAL_ONLY
