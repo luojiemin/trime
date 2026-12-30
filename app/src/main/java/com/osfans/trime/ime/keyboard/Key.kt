@@ -75,6 +75,8 @@ class Key(
     private val labelSymbol = keyDef?.labelSymbol ?: ""
     val hint: String = keyDef?.hint ?: ""
     val popup = keyDef?.popup ?: emptyList()
+    val repeatLongClick: Boolean = keyDef?.repeatLongClick ?: false
+    val isRepeatable: Boolean = keyDef?.repeatable ?: (keyActions[KeyBehavior.CLICK]?.isRepeatable ?: false)
 
     val keyTextSize: Float = keyDef?.keyTextSize ?: 0f
     val symbolTextSize: Float = keyDef?.symbolTextSize ?: 0f

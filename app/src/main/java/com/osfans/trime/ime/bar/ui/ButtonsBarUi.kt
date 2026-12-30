@@ -54,6 +54,7 @@ class ButtonsBarUi(
         action,
         sharedPrefs.getBoolean(AppPrefs.Keyboard.SHOW_TOOLBAR_POLISH, false),
         sharedPrefs.getBoolean(AppPrefs.Keyboard.SHOW_TOOLBAR_CLIPBOARD, true),
+        sharedPrefs.getBoolean(AppPrefs.Keyboard.SHOW_TOOLBAR_UNDO, true),
     )
 
     private fun applyToolbarVisibility() {

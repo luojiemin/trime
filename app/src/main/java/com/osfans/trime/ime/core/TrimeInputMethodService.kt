@@ -637,6 +637,32 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         InputFeedbackManager.textCommitSpeak(text)
     }
 
+    val inputUndoRunner: com.osfans.trime.ime.input.InputUndoRunner by lazy {
+        com.osfans.trime.ime.input.InputUndoRunner(com.osfans.trime.ime.input.AndroidUndoHost(this))
+    }
+
+    fun performEditorSendAction() {
+        handleReturnKey()
+    }
+
+    fun commitTrackedUndoable(text: String, label: String) {
+        val ic = currentInputConnection ?: return commitText(text)
+        val before = runCatching {
+            val et = ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(), 0)
+            if (et != null) {
+                val t = et.text?.toString() ?: ""
+                Triple(t, et.selectionStart, et.selectionEnd)
+            } else {
+                val b = ic.getTextBeforeCursor(com.osfans.trime.ime.input.InputUndoLogic.MAX_UNDO_TEXT_CHARS, 0)?.toString() ?: ""
+                Triple(b + ic.getTextAfterCursor(com.osfans.trime.ime.input.InputUndoLogic.MAX_UNDO_TEXT_CHARS, 0)?.toString().orEmpty(), b.length, b.length)
+            }
+        }.getOrNull()
+        commitText(text)
+        if (before != null) {
+            inputUndoRunner.recordSnapshot(before.first, before.second, before.third, text, label)
+        }
+    }
+
     /**
      * Constructs a meta state integer flag which can be used for setting the `metaState` field when sending a KeyEvent
      * to the input connection. If this method is called without a meta modifier set to true, the default value `0` is

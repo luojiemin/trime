@@ -210,6 +210,8 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     "commit" -> service.commitText(arg)
                     "date" -> service.commitText(customFormatDateTime(arg))
                     "insert_time" -> handleInsertTime(arg)
+                    "editor_send" -> service.performEditorSendAction()
+                    "input_undo" -> service.inputUndoRunner.undo()
                     "ime_mode" -> KeyboardMode.fromWireName(arg)?.let { keyboardModeManager.switchTo(it) }
                     "kimi_ai" -> aiCardController.start(arg)
                     "ob_action" -> p4DispatchController.runOption(arg)
@@ -254,7 +256,7 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     val next = TimeInserter.cycleFormat()
                     service.toast("时间格式：${next.label}（${next.pattern}）")
                 } else {
-                    service.commitText(TimeInserter.currentText())
+                    service.commitTrackedUndoable(TimeInserter.currentText(), "时间插入")
                 }
             }
 

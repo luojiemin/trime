@@ -114,6 +114,9 @@ class InputTextController(
 
             is TextEditPlan.Replace -> {
                 val ok = applyBatch { ic -> ic.execReplace(plan) }
+                if (ok) {
+                    service.inputUndoRunner.recordSnapshot(currentText, plan.start, plan.end, plan.replacement, "AI 替换")
+                }
                 ok to if (ok) "已替换原文" else "编辑器拒绝写入，未替换"
             }
 
@@ -128,6 +131,9 @@ class InputTextController(
 
             is TextEditPlan.Insert -> {
                 val ok = applyBatch { ic -> ic.execInsert(plan) }
+                if (ok) {
+                    service.inputUndoRunner.recordSnapshot(currentText, plan.position, plan.position, plan.text, "AI 追加")
+                }
                 ok to if (ok) "已追加到光标处" else "编辑器拒绝写入，未追加"
             }
 

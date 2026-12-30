@@ -15,9 +15,9 @@ class ThemeP3ConfigTest :
 
         given("the P3 toolbar and Kimi preset commands") {
             then("polish and ask buttons resolve to kimi_ai command options") {
-                theme.toolBar.buttons.size shouldBe 7
+                theme.toolBar.buttons.size shouldBe 8
                 val actions = theme.toolBar.buttons.map { it.action }.toSet()
-                setOf("Kimi_polish", "Kimi_ask", "Toolbar_clipboard", "Ime_mode_typing", "Ime_mode_code", "Ime_mode_todo", "Insert_time")
+                setOf("Kimi_polish", "Kimi_ask", "Toolbar_clipboard", "Toolbar_undo", "Ime_mode_typing", "Ime_mode_code", "Ime_mode_todo", "Insert_time")
                     .all { it in actions } shouldBe true
                 ("Ime_mode_voice" in actions) shouldBe false
 

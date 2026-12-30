@@ -15,10 +15,18 @@ object SelectionModeLogic {
 
     /** Returns Android dpad keycode for H/J/K/L (left/down/up/right), or 0 for non-movement keys. */
     fun movementKeyCode(keyCode: Int, textHint: String = ""): Int = when {
-        keyCode == KeyEvent.KEYCODE_H || textHint.equals("h", ignoreCase = true) -> KeyEvent.KEYCODE_DPAD_LEFT
-        keyCode == KeyEvent.KEYCODE_J || textHint.equals("j", ignoreCase = true) -> KeyEvent.KEYCODE_DPAD_DOWN
-        keyCode == KeyEvent.KEYCODE_K || textHint.equals("k", ignoreCase = true) -> KeyEvent.KEYCODE_DPAD_UP
-        keyCode == KeyEvent.KEYCODE_L || textHint.equals("l", ignoreCase = true) -> KeyEvent.KEYCODE_DPAD_RIGHT
+        keyCode == KeyEvent.KEYCODE_DPAD_LEFT ||
+            keyCode == KeyEvent.KEYCODE_H || textHint.equals("h", ignoreCase = true) -> KeyEvent.KEYCODE_DPAD_LEFT
+
+        keyCode == KeyEvent.KEYCODE_DPAD_DOWN ||
+            keyCode == KeyEvent.KEYCODE_J || textHint.equals("j", ignoreCase = true) -> KeyEvent.KEYCODE_DPAD_DOWN
+
+        keyCode == KeyEvent.KEYCODE_DPAD_UP ||
+            keyCode == KeyEvent.KEYCODE_K || textHint.equals("k", ignoreCase = true) -> KeyEvent.KEYCODE_DPAD_UP
+
+        keyCode == KeyEvent.KEYCODE_DPAD_RIGHT ||
+            keyCode == KeyEvent.KEYCODE_L || textHint.equals("l", ignoreCase = true) -> KeyEvent.KEYCODE_DPAD_RIGHT
+
         else -> 0
     }
 

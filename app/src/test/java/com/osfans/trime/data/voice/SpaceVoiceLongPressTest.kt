@@ -29,7 +29,8 @@ class SpaceVoiceLongPressTest :
                     block.contains("label_symbol: ic@microphone") shouldBe true
                     // Bottom marquee bar covers bottom ~70px of space row; keep schema label above it with mic icon above label.
                     block.contains("hint: \"\"") shouldBe true
-                    block.contains("key_text_offset_y: -10") shouldBe true
+                    block.contains("key_text_offset_y: 0") shouldBe true
+                    block.contains("symbol_text_size: 10") shouldBe true
                 }
                 blockOf("code").contains("Ime_mode_voice") shouldBe false
             }

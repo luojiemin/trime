@@ -5,8 +5,6 @@
 
 package com.osfans.trime.ime.core
 
-import android.annotation.SuppressLint
-import android.content.res.Resources
 import android.view.View
 import android.view.WindowInsets
 import android.widget.PopupMenu
@@ -29,7 +27,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import splitties.dimensions.dp
 import splitties.views.dsl.core.withTheme
-import kotlin.math.max
 
 abstract class BaseInputView(
     val service: TrimeInputMethodService,
@@ -100,17 +97,6 @@ abstract class BaseInputView(
 
     private val navBarBackground by ThemeManager.prefs.navbarBackground
 
-    private val navBarFrameHeight: Int
-        get() {
-            @SuppressLint("DiscouragedApi")
-            val resId = resources.getIdentifier("navigation_bar_frame_height", "dimen", "android")
-            return try {
-                resources.getDimensionPixelSize(resId)
-            } catch (_: Resources.NotFoundException) {
-                dp(FALLBACK_NAVBAR_HEIGHT)
-            }
-        }
-
     private val ignoreSystemGestureInsets by AppPrefs.defaultInstance().advanced.ignoreSystemGestureInsets
 
     protected fun getNavBarBottomInset(windowInsets: WindowInsets): Int {
@@ -122,13 +108,13 @@ abstract class BaseInputView(
         val gestures = WindowInsetsCompat.Type.systemGestures() or
             WindowInsetsCompat.Type.mandatorySystemGestures()
         return if (ignoreSystemGestureInsets) {
-            // check gestures insets and ignore them when it greater than zero
             val gesturesBottom = insets.getInsets(gestures).bottom
             val navBarsBottom = insets.getInsets(navBars).bottom
             if (gesturesBottom > 0) 0 else navBarsBottom
         } else {
-            val insetsBottom = insets.getInsets(navBars or gestures).bottom
-            if (insetsBottom > 0) max(insetsBottom, navBarFrameHeight) else insetsBottom
+            val navBarsBottom = insets.getInsets(navBars).bottom
+            val mandatoryBottom = insets.getInsets(WindowInsetsCompat.Type.mandatorySystemGestures()).bottom
+            maxOf(navBarsBottom, mandatoryBottom)
         }
     }
 
@@ -148,9 +134,5 @@ abstract class BaseInputView(
         handleMessages = false
         dismissCandidateActionMenu()
         super.onDetachedFromWindow()
-    }
-
-    companion object {
-        private const val FALLBACK_NAVBAR_HEIGHT = 16
     }
 }

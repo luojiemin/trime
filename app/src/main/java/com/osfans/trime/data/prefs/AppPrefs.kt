@@ -170,6 +170,7 @@ class AppPrefs(
             const val HORIZONTAL_CANDIDATE_MODE = "horizontal_candidate_mode"
             const val SHOW_TOOLBAR_POLISH = "toolbar_show_polish"
             const val SHOW_TOOLBAR_CLIPBOARD = "toolbar_show_clipboard"
+            const val SHOW_TOOLBAR_UNDO = "toolbar_show_undo"
         }
 
         enum class LandscapeMode(override val stringRes: Int) : PreferenceDelegateEnum {
@@ -196,6 +197,7 @@ class AppPrefs(
         val hideKeyHint = switch(R.string.hide_key_hint, HIDE_KEY_HINT, false)
         val showToolbarPolish = switch(R.string.toolbar_show_polish, SHOW_TOOLBAR_POLISH, false)
         val showToolbarClipboard = switch(R.string.toolbar_show_clipboard, SHOW_TOOLBAR_CLIPBOARD, true)
+        val showToolbarUndo = switch(R.string.toolbar_show_undo, SHOW_TOOLBAR_UNDO, true)
 
         val soundOnKeyPress = switch(R.string.sound_on_keypress, SOUND_ON_KEYPRESS, false)
         val soundVolume = int(

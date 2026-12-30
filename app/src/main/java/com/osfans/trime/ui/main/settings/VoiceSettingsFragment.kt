@@ -66,6 +66,16 @@ class VoiceSettingsFragment : PaddingPreferenceFragment() {
             }
             addPreference(enginePreference)
 
+            addPreference(
+                Preference(ctx).apply {
+                    key = "voice_engine_rationale"
+                    isIconSpaceReserved = false
+                    title = "引擎方案说明"
+                    summary = "默认系统识别免下载模型、占用存储小且系统兼容；本地离线识别（sherpa-onnx 流式 bilingual Zipformer int8，约 199.1 MB）适合离线无网与隐私需求。"
+                    isSelectable = false
+                },
+            )
+
             languagePreference = ListPreference(ctx).apply {
                 key = "voice_language"
                 isIconSpaceReserved = false

@@ -977,6 +977,8 @@ preset_keys:
   Ime_mode_todo: {label: 待办, command: ime_mode, option: todo}
   Ob_save_todo: {label: 存待办, command: ob_action, option: todo}
   Insert_time: {label: 时间, command: insert_time}
+  Toolbar_undo: {label: 撤回, command: input_undo}
+  Editor_send: {label: 发送, command: editor_send}
   Cycle_time_format: {label: 切格式, command: insert_time, option: cycle}
   Kimi_polish: {label: 润色, command: kimi_ai, option: polish}
   Kimi_ask: {label: 问AI, command: kimi_ai, option: ask}
@@ -994,6 +996,9 @@ tool_bar:
       foreground: {font_size: 12, padding: 1}
       action: Insert_time
       long_press_action: Cycle_time_format
+    - size: [32, 32]
+      foreground: {font_size: 20, padding: 3, style: "ic@undo"}
+      action: Toolbar_undo
     - size: [40, 32]
       foreground: {font_size: 12, padding: 1}
       action: Kimi_ask
@@ -1106,14 +1111,14 @@ preset_keyboards:
       - {click: 'p', long_click: '}'}
       - {width: 5}
       - {click: 'a', long_click: select_all }
-      - {click: 's', long_click: Home}
-      - {click: 'd', long_click: End}
-      - {click: 'f', long_click: Page_Up}
-      - {click: 'g', long_click: Page_Down}
-      - {click: 'h', long_click: Left}
-      - {click: 'j', long_click: Down}
-      - {click: 'k', long_click: Up}
-      - {click: 'l', long_click: Right}
+      - {click: 's', long_click: Home, repeat_long_click: true}
+      - {click: 'd', long_click: End, repeat_long_click: true}
+      - {click: 'f', long_click: Page_Up, repeat_long_click: true}
+      - {click: 'g', long_click: Page_Down, repeat_long_click: true}
+      - {click: 'h', long_click: Left, repeat_long_click: true}
+      - {click: 'j', long_click: Down, repeat_long_click: true}
+      - {click: 'k', long_click: Up, repeat_long_click: true}
+      - {click: 'l', long_click: Right, repeat_long_click: true}
       - {width: 5}
       - {click: Shift_L, long_click: Select_mode_toggle, width: 15}
       - {click: 'z', long_click: Select_word}
@@ -1122,17 +1127,17 @@ preset_keyboards:
       - {click: 'v', long_click: paste}
       - {click: 'b', long_click: Select_sentence}
       - {click: 'n', long_click: Select_paragraph}
-      - {click: 'm', long_click: Delete}
-      - {click: BackSpace, width: 15}
+      - {click: 'm', long_click: Delete, repeat_long_click: true}
+      - {click: BackSpace, width: 15, long_click: Escape, repeatable: false}
       - {click: Keyboard_symbols, long_click: Keyboard_number, width: 10}
       - {click: Mode_switch, long_click: Menu, width: 10}
-      - {click: space, long_click: Ime_mode_voice, width: 24, label_symbol: ic@microphone, symbol_text_size: 11, key_symbol_offset_y: 4, key_text_offset_y: -10, hint: ""}
+      - {click: space, long_click: Ime_mode_voice, width: 24, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
       - {click: ';', long_click: ':', width: 8}
       - {click: ',', long_click: '<', width: 8}
       - {click: '.', long_click: '>', width: 8}
       - {click: '/', long_click: '?', width: 8}
       - {click: "'", long_click: '"', width: 8}
-      - {click: Return, composing: Return1, long_click: CommitComment, width: 16}
+      - {click: Return, composing: Return1, long_click: Editor_send, width: 16}
   mini:
     name: 精简键盘
     author: "tumuyan"
@@ -1198,14 +1203,14 @@ preset_keyboards:
     - {click: 'p', long_click: '}'}
     - {width: 5}
     - {click: 'a', long_click: select_all }
-    - {click: 's', long_click: Home}
-    - {click: 'd', long_click: End}
-    - {click: 'f', long_click: Page_Up}
-    - {click: 'g', long_click: Page_Down}
-    - {click: 'h', long_click: Left}
-    - {click: 'j', long_click: Down}
-    - {click: 'k', long_click: ':'}
-    - {click: 'l', long_click: ';'}
+    - {click: 's', long_click: Home, repeat_long_click: true}
+    - {click: 'd', long_click: End, repeat_long_click: true}
+    - {click: 'f', long_click: Page_Up, repeat_long_click: true}
+    - {click: 'g', long_click: Page_Down, repeat_long_click: true}
+    - {click: 'h', long_click: Left, repeat_long_click: true}
+    - {click: 'j', long_click: Down, repeat_long_click: true}
+    - {click: 'k', long_click: Up, repeat_long_click: true}
+    - {click: 'l', long_click: Right, repeat_long_click: true}
     - {width: 5}
     - {click: Shift_L, has_menu: "'", width: 15}
     - {click: 'z', long_click: '`'}
@@ -1214,15 +1219,15 @@ preset_keyboards:
     - {click: 'v', long_click: paste}
     - {click: 'b', long_click: '~'}
     - {click: 'n', long_click: '"'}
-    - {click: 'm', long_click: "MoeDict"}
-    - {click: BackSpace, width: 15}
+    - {click: 'm', long_click: Delete, repeat_long_click: true}
+    - {click: BackSpace, width: 15, long_click: Escape, repeatable: false}
     - {click: Mode_switch, long_click: Menu, width: 15}
     - {click: Keyboard_symbols, long_click: Keyboard_number}
     - {click: ',', long_click: '<'}
-    - {click: space, long_click: Ime_mode_voice, width: 30, label_symbol: ic@microphone, symbol_text_size: 11, key_symbol_offset_y: 4, key_text_offset_y: -10, hint: ""}
+    - {click: space, long_click: Ime_mode_voice, width: 30, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
     - {click: '.', long_click: '>'}
     - {click: '/', long_click: '?'}
-    - {click: Return, composing: Return1, long_click: CommitComment, width: 15}
+    - {click: Return, composing: Return1, long_click: Editor_send, width: 15}
   qwerty_:
     name: 預設30鍵
     author: "osfans <waxaca@163.com>"
@@ -1242,14 +1247,14 @@ preset_keyboards:
     - {click: 'o', long_click: '(', swipe_up: 9}
     - {click: 'p', long_click: ')', swipe_up: 0}
     - {click: 'a', long_click: select_all, swipe_left: Left, swipe_right: Right, swipe_up: Up, swipe_down: Down}
-    - {click: 's', long_click: '~', swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down}
-    - {click: 'd', long_click: '-', swipe_down: '_'}
-    - {click: 'f', long_click: '+', swipe_down: '='}
-    - {click: 'g', long_click: '\', swipe_down: '|'}
-    - {click: 'h', long_click: '[]{Left}', swipe_left: '[', swipe_right: ']'}
-    - {click: 'j', long_click: '{}{Left}', swipe_left: '{', swipe_right: '}'}
-    - {click: 'k', long_click: '"'}
-    - {click: 'l', long_click: "'"}
+    - {click: 's', long_click: Home, swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down, repeat_long_click: true}
+    - {click: 'd', long_click: End, swipe_down: '_', repeat_long_click: true}
+    - {click: 'f', long_click: Page_Up, swipe_down: '=', repeat_long_click: true}
+    - {click: 'g', long_click: Page_Down, swipe_down: '|', repeat_long_click: true}
+    - {click: 'h', long_click: Left, swipe_left: '[', swipe_right: ']', repeat_long_click: true}
+    - {click: 'j', long_click: Down, swipe_left: '{', swipe_right: '}', repeat_long_click: true}
+    - {click: 'k', long_click: Up, repeat_long_click: true}
+    - {click: 'l', long_click: Right, repeat_long_click: true}
     - {click: ';', long_click: ':'}
     - {click: 'z', long_click: '`'}
     - {click: 'x', long_click: cut}
@@ -1257,16 +1262,16 @@ preset_keyboards:
     - {click: 'v', long_click: paste}
     - {click: 'b', long_click: Time, swipe_up: Date}
     - {click: 'n', long_click: Insert}
-    - {click: 'm', long_click: Delete}
+    - {click: 'm', long_click: Delete, repeat_long_click: true}
     - {click: ',', long_click: '<'}
     - {click: '.', long_click: '>'}
     - {click: '/', long_click: '?'}
     - {click: Shift_L}
     - {click: Keyboard_symbols, long_click: Keyboard_number}
     - {click: Mode_switch, long_click: Menu}
-    - {click: space, long_click: Ime_mode_voice, width: 40, label_symbol: ic@microphone, symbol_text_size: 11, key_symbol_offset_y: 4, key_text_offset_y: -10, hint: ""}
-    - {click: BackSpace, width: 15}
-    - {click: Return, composing: Return1, long_click: CommitComment, width: 15}
+    - {click: space, long_click: Ime_mode_voice, width: 40, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
+    - {click: BackSpace, width: 15, long_click: Escape, repeatable: false}
+    - {click: Return, composing: Return1, long_click: Editor_send, width: 15}
   qwerty:
     name: 預設26鍵
     author: "osfans <waxaca@163.com>"
@@ -1296,14 +1301,14 @@ preset_keyboards:
     - {click: 'p', long_click: 'Hide', swipe_up: 0}
     - {width: 5}
     - {click: 'a', long_click: select_all, swipe_left: Left, swipe_right: Right, swipe_up: Up, swipe_down: Down}
-    - {click: 's', long_click: '~', swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down}
-    - {click: 'd', long_click: '-', swipe_down: '_'}
-    - {click: 'f', long_click: '+', swipe_down: '='}
-    - {click: 'g', long_click: '\', swipe_down: '|'}
-    - {click: 'h', long_click: '[]{Left}', swipe_left: '[', swipe_right: ']'}
-    - {click: 'j', long_click: '{}{Left}', swipe_left: '{', swipe_right: '}'}
-    - {click: 'k', long_click: ':'}
-    - {click: 'l', long_click: ';'}
+    - {click: 's', long_click: Home, swipe_left: Home, swipe_right: End, swipe_up: Page_Up, swipe_down: Page_Down, repeat_long_click: true}
+    - {click: 'd', long_click: End, swipe_down: '_', repeat_long_click: true}
+    - {click: 'f', long_click: Page_Up, swipe_down: '=', repeat_long_click: true}
+    - {click: 'g', long_click: Page_Down, swipe_down: '|', repeat_long_click: true}
+    - {click: 'h', long_click: Left, swipe_left: '[', swipe_right: ']', repeat_long_click: true}
+    - {click: 'j', long_click: Down, swipe_left: '{', swipe_right: '}', repeat_long_click: true}
+    - {click: 'k', long_click: Up, repeat_long_click: true}
+    - {click: 'l', long_click: Right, repeat_long_click: true}
     - {width: 5}
     - {click: Shift_L, send_bindings: false, width: 15}
     - {click: 'z', long_click: '`'}
@@ -1312,15 +1317,15 @@ preset_keyboards:
     - {click: 'v', long_click: paste}
     - {click: 'b', long_click: Time, swipe_up: Date}
     - {click: 'n', long_click: '"'}
-    - {click: 'm', long_click: "'"}
-    - {click: BackSpace, swipe_left: Escape, width: 15}
+    - {click: 'm', long_click: Delete, repeat_long_click: true}
+    - {click: BackSpace, swipe_left: Escape, width: 15, long_click: Escape, repeatable: false}
     - {click: Mode_switch, long_click: Menu, width: 15}
     - {click: Keyboard_symbols, long_click: Keyboard_number}
     - {click: ',', long_click: '<'}
-    - {click: space, long_click: Ime_mode_voice, width: 30, label_symbol: ic@microphone, symbol_text_size: 11, key_symbol_offset_y: 4, key_text_offset_y: -10, hint: ""}
+    - {click: space, long_click: Ime_mode_voice, width: 30, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
     - {click: '.', long_click: '>'}
     - {click: '/', long_click: '?'}
-    - {click: Return, composing: Return1, long_click: CommitComment, width: 15}
+    - {click: Return, composing: Return1, long_click: Editor_send, width: 15}
   us_intl:
     name: 美式國際
     author: "Terry Tsang <archerindigo@gmail.com>"

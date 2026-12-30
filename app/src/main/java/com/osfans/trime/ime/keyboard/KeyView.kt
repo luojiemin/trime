@@ -72,7 +72,7 @@ class KeyView(
 
     init {
         setWillNotDraw(false)
-        isRepeatable = key.click?.isRepeatable ?: false
+        isRepeatable = key.isRepeatable || key.repeatLongClick
         isSlideCursor = key.click?.isSlideCursor ?: false
         isSlideDelete = key.click?.isSlideDelete ?: false
         hasLongPress = key.hasAction(KeyBehavior.LONG_CLICK)
@@ -98,8 +98,9 @@ class KeyView(
                         dismissPopupPreview()
                     }
                     setPressedState(false)
-                } else if (isRepeatable) {
-                    key.getAction(KeyBehavior.CLICK)?.let { processKeyAction(it, KeyBehavior.CLICK) }
+                } else if (isRepeatable && KeyRepeatDispatch.shouldDispatchOnRepeatRelease(behavior)) {
+                    val repeatBehavior = KeyRepeatDispatch.repeatActionBehavior(key.repeatLongClick)
+                    key.getAction(repeatBehavior)?.let { processKeyAction(it, repeatBehavior) }
                 }
             } else {
                 when (behavior) {

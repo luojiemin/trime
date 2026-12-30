@@ -127,7 +127,7 @@ class TraditionalLayoutAndAuxTest :
                 byClick.getValue("Keyboard_symbols").longClick shouldBe KeyActionToken.Plain("Keyboard_number")
                 byClick.getValue("Mode_switch").longClick shouldBe KeyActionToken.Plain("Menu")
                 byClick.getValue("space").width shouldBe 24f
-                byClick.getValue("Return").longClick shouldBe KeyActionToken.Plain("CommitComment")
+                byClick.getValue("Return").longClick shouldBe KeyActionToken.Plain("Editor_send")
                 byClick.getValue("Return").composing shouldBe KeyActionToken.Plain("Return1")
             }
         }
@@ -142,6 +142,7 @@ class TraditionalLayoutAndAuxTest :
                 theme.presetKeyboards.getValue("number").keys.size shouldBe 25
                 theme.toolBar.buttons.map { it.action } shouldBe listOf(
                     "Insert_time",
+                    "Toolbar_undo",
                     "Kimi_ask",
                     "Kimi_polish",
                     "Toolbar_clipboard",

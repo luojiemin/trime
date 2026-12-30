@@ -111,8 +111,11 @@ class InputView(
     private val bottomPaddingSpace =
         view(::View) {
             isFocusable = false
+            setBackgroundColor(scope.colors.candidateBackground)
             setOnClickListener(placeholderListener)
         }
+
+    private var navBottomInsetPx = 0
 
     private val updateWindowViewHeightJob: Job
     private val todoStateCollectJob: Job
@@ -237,7 +240,7 @@ class InputView(
                 isMotionEventSplittingEnabled = true
                 add(
                     keyboardBackground,
-                    lParams {
+                    lParams(matchParent, matchParent) {
                         centerInParent()
                     },
                 )
@@ -381,10 +384,15 @@ class InputView(
         )
     }
 
-    private fun updateKeyboardSize() {
-        bottomPaddingSpace.updateLayoutParams {
-            height = keyboardBottomPaddingPx
+    private fun updateBottomSpace() {
+        bottomPaddingSpace.updateLayoutParams<LayoutParams> {
+            height = keyboardBottomPaddingPx + navBottomInsetPx
+            bottomMargin = 0
         }
+    }
+
+    private fun updateKeyboardSize() {
+        updateBottomSpace()
         val sidePadding = keyboardSidePaddingPx
         val unset = LayoutParams.UNSET
         if (sidePadding == 0) {
@@ -418,9 +426,8 @@ class InputView(
     }
 
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        bottomPaddingSpace.updateLayoutParams<LayoutParams> {
-            bottomMargin = getNavBarBottomInset(insets)
-        }
+        navBottomInsetPx = getNavBarBottomInset(insets)
+        updateBottomSpace()
         return insets
     }
 

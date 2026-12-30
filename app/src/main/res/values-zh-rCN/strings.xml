@@ -273,6 +273,7 @@
     <string name="obsidian_marquee_show_done">跑马灯：显示已完成待办摘要</string>
     <string name="toolbar_show_polish">工具栏：显示「润色」按钮</string>
     <string name="toolbar_show_clipboard">工具栏：显示「剪贴板」按钮</string>
+    <string name="toolbar_show_undo">工具栏：显示「撤回」按钮</string>
     <string name="obsidian_auth_status">SAF 持久授权状态</string>
     <string name="obsidian_auth_none_summary">尚未选择 Vault</string>
     <string name="obsidian_auth_flags_summary">持久权限：读 %1$s / 写 %2$s</string>

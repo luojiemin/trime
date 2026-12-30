@@ -55,6 +55,8 @@ data class TextKeyboard(
         val labelSymbol: String = "",
         val hint: String = "",
         val sendBindings: Boolean = true,
+        val repeatable: Boolean? = null,
+        val repeatLongClick: Boolean = false,
         val keyTextSize: Float = 0f,
         val symbolTextSize: Float = 0f,
         val keyTextOffsetX: Float = 0f,

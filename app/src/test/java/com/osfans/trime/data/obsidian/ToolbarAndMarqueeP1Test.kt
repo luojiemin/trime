@@ -49,6 +49,10 @@ class ToolbarAndMarqueeP1Test :
                 ToolbarVisibility.visibleActions(actions, showPolish = false, showClipboard = true) shouldBe
                     listOf("Insert_time", "Kimi_ask", "Toolbar_clipboard", "Ime_mode_todo", "Ime_mode_code", "Ime_mode_typing")
 
+                for (showUndo in listOf(false, true)) {
+                    ToolbarVisibility.isButtonVisible("Toolbar_undo", false, true, showUndo) shouldBe showUndo
+                    ToolbarVisibility.isButtonVisible("Toolbar_undo", false, true) shouldBe true
+                }
                 for (flagA in listOf(false, true)) {
                     for (flagB in listOf(false, true)) {
                         ToolbarVisibility.isButtonVisible("Kimi_ask", flagA, flagB) shouldBe true
@@ -62,6 +66,7 @@ class ToolbarAndMarqueeP1Test :
                 val theme = ThemeTestSupport.decodeBuiltinTheme("trime.yaml")
                 theme.toolBar.buttons.map { it.action } shouldBe listOf(
                     "Insert_time",
+                    "Toolbar_undo",
                     "Kimi_ask",
                     "Kimi_polish",
                     "Toolbar_clipboard",
@@ -77,6 +82,7 @@ class ToolbarAndMarqueeP1Test :
                 val prefsSrc = java.io.File("src/main/java/com/osfans/trime/data/prefs/AppPrefs.kt").readText()
                 prefsSrc.contains("switch(R.string.toolbar_show_polish, SHOW_TOOLBAR_POLISH, false)") shouldBe true
                 prefsSrc.contains("switch(R.string.toolbar_show_clipboard, SHOW_TOOLBAR_CLIPBOARD, true)") shouldBe true
+                prefsSrc.contains("switch(R.string.toolbar_show_undo, SHOW_TOOLBAR_UNDO, true)") shouldBe true
             }
         }
     })
