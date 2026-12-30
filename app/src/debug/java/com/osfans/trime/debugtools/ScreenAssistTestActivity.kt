@@ -346,14 +346,16 @@ class ScreenAssistTestActivity : Activity() {
             val target = gameEdit ?: return
             target.requestFocus()
             target.setText(text)
-            target.setSelection(text.length)
+            val endLen = target.text.length
+            target.setSelection(endLen.coerceIn(0, endLen))
             target.invalidate()
             return
         }
         val target = if (which == "second") secondEdit else normalEdit
         target.requestFocus()
         target.setText(text)
-        target.setSelection(text.length)
+        val endLen = target.text.length
+        target.setSelection(endLen.coerceIn(0, endLen))
         target.invalidate()
     }
 
