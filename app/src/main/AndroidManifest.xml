@@ -93,7 +93,13 @@ SPDX-License-Identifier: GPL-3.0-or-later
             android:authorities="${applicationId}.androidx-startup"
             android:directBootAware="true"
             android:exported="false"
-            tools:node="merge" />
+            tools:node="merge">
+            <!-- Remove WorkManagerInitializer so Configuration.Provider on-demand init is used and Direct Boot never touches CE workdb -->
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
 
         <!-- Settings activity -->
         <activity

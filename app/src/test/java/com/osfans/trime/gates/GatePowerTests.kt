@@ -128,13 +128,14 @@ class GatePower05FgsStrictSessionTest :
 class GatePower06WorkManagerNormalizedTest :
     BehaviorSpec({
         given("GATE-PWR-06 WorkManager 统一 Configuration.Provider 初始化且禁周期精确闹钟") {
-            then("Application 实现 Configuration.Provider，Manifest 不移除 Initializer，业务零手动 initialize 且 BatteryNotLow") {
+            then("Application 实现 Configuration.Provider，Manifest 移除 WorkManagerInitializer 走按需初始化，业务零手动 initialize 且 BatteryNotLow") {
                 val appSrc = readMainSource("java/com/osfans/trime/TrimeApplication.kt")
                 appSrc shouldContain "androidx.work.Configuration.Provider"
                 appSrc shouldContain "workManagerConfiguration"
 
                 val manifest = readMainSource("AndroidManifest.xml")
-                manifest shouldNotContain "androidx.work.WorkManagerInitializer"
+                manifest shouldContain "androidx.work.WorkManagerInitializer"
+                manifest shouldContain "tools:node=\"remove\""
 
                 val bg = readMainSource("java/com/osfans/trime/worker/BackgroundSyncWork.kt")
                 bg shouldNotContain "WorkManager.initialize("

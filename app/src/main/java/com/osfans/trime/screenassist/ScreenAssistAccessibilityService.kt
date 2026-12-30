@@ -317,10 +317,15 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         captureSeq++
         inFlightJob?.cancel()
         inFlightJob = null
+        webFetchJob?.cancel()
+        webFetchJob = null
+        vocabAiJob?.cancel()
+        vocabAiJob = null
         promptSession = PromptSessionReducer.closed(promptSession)
         FloatingImeState.setScreenAssistSession(false, false)
         removePanelView()
         removeBubbleView()
+        removeBubbleMenu()
         clearCachedData()
     }
 
@@ -748,6 +753,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         webFetchJob = null
         vocabAiJob?.cancel()
         vocabAiJob = null
+        removeBubbleMenu()
         inFlightJob?.cancel()
         inFlightJob = null
         screenTurnSeq++
@@ -1721,6 +1727,39 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun startWebFetch() {
+        val enabledPref = AppPrefs.defaultInstance().screenAssist.enabled.getValue()
+        if (!ScreenAssistLifecyclePolicy.allowsCaptureReadOrNetwork(enabledPref = enabledPref, accessibilityGranted = serviceInfo != null)) {
+            lastFetchedWeb = null
+            lastWebFetchErrorCode = "disabled_or_dormant"
+            statusView?.text = "屏幕助手未开启或已休眠，已阻止网页读取"
+            statusView?.setTextColor(Color.rgb(255, 145, 135))
+            writeDiag("web_fetch_blocked", "disabled_or_dormant", 0, 0, null, 0L, ScreenSendKind.TEXT_ONLY_USER)
+            return
+        }
+        val liveSnap = readActiveAppWindow()
+        val webGateCtx = buildGateContext(
+            pkg = liveSnap.pkg.ifBlank { cachedPkg },
+            inputType = liveSnap.inputType,
+            focusedPwd = liveSnap.focusedPassword,
+            secureFlag = cachedHasSecureFlag,
+            screenshotErr = null,
+        )
+        val webGate = ScreenSafetyGate.decide(
+            ctx = webGateCtx.copy(screenshotErrorCode = null),
+            nowMs = SystemClock.elapsedRealtime(),
+            lastCaptureAtMs = 0L,
+            cooldownUntilMs = 0L,
+            minIntervalMs = 1_000L,
+        )
+        if (!webGate.allowed) {
+            lastFetchedWeb = null
+            lastWebFetchErrorCode = webGate.code
+            webPreviewView?.text = "已拦截网页读取：${webGate.message}"
+            statusView?.text = webGate.message
+            statusView?.setTextColor(Color.rgb(255, 145, 135))
+            writeDiag("web_fetch_blocked", webGate.code, 0, 0, null, 0L, ScreenSendKind.TEXT_ONLY_USER)
+            return
+        }
         if (webFetchJob?.isActive == true) return
         val rawUrl = webUrlEdit?.text?.toString()?.trim().orEmpty()
         if (rawUrl.isBlank()) {
@@ -1739,10 +1778,17 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         exitPromptEditing(hideKeyboard = true, reason = "web_fetch_start")
         webFetchBtn?.isEnabled = false
         lastWebFetchErrorCode = ""
-        statusView?.text = "正在本地读取网页预览（限跳转3次/1.5MB，不绕过登录或验证）…"
+        statusView?.text = "正在本地读取网页预览（限跳转3次/2MB，不绕过登录或验证）…"
         statusView?.setTextColor(Color.rgb(255, 220, 130))
         writeDiag("web_fetching", "in_flight", rawUrl.length, 0, null, 0L, ScreenSendKind.TEXT_ONLY_USER)
         webFetchJob = serviceScope.launch {
+            if (!ScreenAssistLifecyclePolicy.allowsCaptureReadOrNetwork(
+                    enabledPref = AppPrefs.defaultInstance().screenAssist.enabled.getValue(),
+                    accessibilityGranted = serviceInfo != null,
+                )
+            ) {
+                return@launch
+            }
             val result = withContext(Dispatchers.IO) { webFetcher.fetch(rawUrl, checkRobots = true) }
             if (panelView == null) return@launch
             webFetchBtn?.isEnabled = true

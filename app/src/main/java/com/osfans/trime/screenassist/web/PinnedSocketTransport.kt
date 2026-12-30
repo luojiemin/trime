@@ -77,9 +77,11 @@ class PinnedSocketTransport : PinnedWebHttpTransport {
             if (scheme == "https") {
                 val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
                 val ssl = factory.createSocket(plain, host, port, true) as SSLSocket
-                val params = ssl.sslParameters
-                params.serverNames = listOf(SNIHostName(host))
-                ssl.sslParameters = params
+                if (!isLiteralIp(host)) {
+                    val params = ssl.sslParameters
+                    params.serverNames = listOf(SNIHostName(host))
+                    ssl.sslParameters = params
+                }
                 ssl.startHandshake()
                 val hv = HttpsURLConnection.getDefaultHostnameVerifier()
                 if (!hv.verify(host, ssl.session)) {
@@ -96,8 +98,7 @@ class PinnedSocketTransport : PinnedWebHttpTransport {
                     val p = uri.rawPath?.takeIf { it.isNotEmpty() } ?: "/"
                     if (!uri.rawQuery.isNullOrEmpty()) "$p?${uri.rawQuery}" else p
                 }
-                val defaultPort = (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
-                val hostHeader = if (defaultPort) host else "$host:$port"
+                val hostHeader = buildHostHeader(host, port, scheme)
                 val sb = StringBuilder()
                 sb.append("GET ").append(target).append(" HTTP/1.1\r\n")
                 sb.append("Host: ").append(hostHeader).append("\r\n")
@@ -156,6 +157,22 @@ class PinnedSocketTransport : PinnedWebHttpTransport {
         } catch (t: Throwable) {
             runCatching { plain.close() }
             throw t
+        }
+    }
+
+    companion object {
+        fun isLiteralIp(host: String): Boolean {
+            val h = host.trim().removePrefix("[").removeSuffix("]")
+            if (h.isEmpty()) return false
+            if (h.contains(':')) return runCatching { java.net.InetAddress.getByName(h).address.size == 16 }.getOrDefault(false)
+            return h.matches(Regex("""^(?:0[xX][0-9a-fA-F]+|[0-9]+)(?:\.(?:0[xX][0-9a-fA-F]+|[0-9]+)){0,3}$"""))
+        }
+
+        fun buildHostHeader(host: String, port: Int, scheme: String): String {
+            val cleanHost = host.trim().removePrefix("[").removeSuffix("]")
+            val h = if (cleanHost.contains(':')) "[$cleanHost]" else cleanHost
+            val defaultPort = (scheme == "http" && port == 80) || (scheme == "https" && port == 443)
+            return if (defaultPort) h else "$h:$port"
         }
     }
 

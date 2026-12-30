@@ -64,6 +64,8 @@ class ManifestAndIpcStaticGateTest :
                 val mergedText = mergedFile.readText(Charsets.UTF_8)
                 mergedText shouldNotContain "debugtools"
                 mergedText shouldNotContain "root-path"
+                mergedText shouldNotContain "WorkManagerInitializer"
+                File("src/main/AndroidManifest.xml").readText() shouldContain "tools:node=\"remove\""
                 val root = parseManifestXml(mergedFile)
                 val app = root.getElementsByTagName("application").item(0) as Element
                 app.getAttributeNS(nsA, "allowBackup") shouldBe "false"

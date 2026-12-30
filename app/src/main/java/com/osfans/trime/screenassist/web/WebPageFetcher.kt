@@ -89,17 +89,15 @@ class WebPageFetcher(
         val initialSyntax = WebUrlSafety.validateUrlSyntax(rawUrl)
         if (!initialSyntax.allowed) return fail(initialSyntax.code, initialSyntax.message)
 
-        if (checkRobots) {
-            val origin = "${initialSyntax.scheme}://${authorityOf(initialSyntax.normalizedUrl)}"
-            val robotsUrl = "$origin/robots.txt"
-            checkRobotsRules(robotsUrl, pathAndQueryOf(initialSyntax.normalizedUrl))?.let { return it }
-        }
-
+        val robotsCacheByOrigin = mutableMapOf<String, String?>()
         var currentUrl = initialSyntax.normalizedUrl
         var hop = 0
         while (true) {
             val checked = WebUrlSafety.checkAndResolve(currentUrl, dnsResolver)
             if (!checked.allowed) return fail(checked.code, checked.message)
+            if (checkRobots) {
+                checkRobotsForTarget(checked.normalizedUrl, robotsCacheByOrigin)?.let { return it }
+            }
 
             val resp = try {
                 openTransport(checked.normalizedUrl, baseRequestHeaders(), WebUrlSafety.CONNECT_TIMEOUT_MS, WebUrlSafety.READ_TIMEOUT_MS, checked)
@@ -205,7 +203,23 @@ class WebPageFetcher(
         }
     }
 
-    private fun checkRobotsRules(robotsUrl: String, pathAndQuery: String): FetchResult.Failure? {
+    private fun checkRobotsForTarget(targetUrl: String, cacheByOrigin: MutableMap<String, String?>): FetchResult.Failure? {
+        val origin = "${URI(targetUrl).scheme}://${authorityOf(targetUrl)}"
+        val pathAndQuery = pathAndQueryOf(targetUrl)
+        val robotsText = if (cacheByOrigin.containsKey(origin)) {
+            cacheByOrigin[origin]
+        } else {
+            val text = fetchRobotsText("$origin/robots.txt")
+            cacheByOrigin[origin] = text
+            text
+        }
+        if (robotsText != null && !RobotsPolicy.isAllowed(robotsText, USER_AGENT, pathAndQuery)) {
+            return FetchResult.Failure("robots_disallowed", "目标站点 robots.txt 不允许抓取该路径，已尊重 robots 规则停止读取")
+        }
+        return null
+    }
+
+    private fun fetchRobotsText(robotsUrl: String): String? {
         val check = WebUrlSafety.checkAndResolve(robotsUrl, dnsResolver)
         if (!check.allowed) return null
         val resp = try {
@@ -216,10 +230,8 @@ class WebPageFetcher(
         try {
             if (resp.code != 200) return null
             val bytes = readCapped(resp.stream, WebUrlSafety.MAX_ROBOTS_BYTES) ?: return null
-            val text = String(bytes, Charsets.UTF_8)
-            if (!RobotsPolicy.isAllowed(text, USER_AGENT, pathAndQuery)) {
-                return FetchResult.Failure("robots_disallowed", "目标站点 robots.txt 不允许抓取该路径，已尊重 robots 规则停止读取")
-            }
+            return String(bytes, Charsets.UTF_8)
+        } catch (_: Exception) {
             return null
         } finally {
             runCatching { resp.closeAction() }

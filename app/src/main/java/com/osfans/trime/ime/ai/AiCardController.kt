@@ -49,6 +49,7 @@ import com.osfans.trime.ime.ai.vocab.VocabBookPolicy
 import com.osfans.trime.ime.ai.vocab.VocabBookRuntime
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.input.InputPrivacyGuard
+import com.osfans.trime.screenassist.ScreenSafetyGate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1339,10 +1340,23 @@ class AiCardController(
             .toString()
     }
 
+    private fun vocabBlacklistPrefixes(): List<String> {
+        val extra = AppPrefs.defaultInstance().screenAssist.blacklistExtra.getValue()
+            .split(',', '\n', '；', ';')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        return ScreenSafetyGate.DEFAULT_BLACKLIST_PREFIXES + extra
+    }
+
     private fun addCurrentToVocabBook() {
         val block = InputPrivacyGuard.blockReason(service.currentInputEditorInfo)
         if (block != null) {
             statusView.text = "隐私保护拦截，未加入生词本：$block"
+            return
+        }
+        val hostPkg = service.currentInputEditorInfo?.packageName?.toString().orEmpty()
+        if (ScreenSafetyGate.isBlacklistedPackage(hostPkg, vocabBlacklistPrefixes())) {
+            statusView.text = "敏感应用黑名单保护，未加入生词本（0外发0落盘）"
             return
         }
         val snap = inputTextController.captureSnapshot()
@@ -1390,6 +1404,11 @@ class AiCardController(
 
     private fun requestCardVocabAiMeaning(e: com.osfans.trime.ime.ai.vocab.VocabEntry) {
         if (InputPrivacyGuard.blockReason(service.currentInputEditorInfo) != null) return
+        val sourcePkg = e.sourcePackage.ifBlank { service.currentInputEditorInfo?.packageName?.toString().orEmpty() }
+        if (ScreenSafetyGate.isBlacklistedPackage(sourcePkg, vocabBlacklistPrefixes())) {
+            statusView.text = "敏感应用黑名单保护，未请求生词 AI 释义（0外发）"
+            return
+        }
         val providerId = AiProviderId.fromWire(AppPrefs.defaultInstance().kimi.chatProvider.getValue())
         val ep = ProviderEndpointResolver.resolve(service, providerId, vision = false)
         if (ep.apiKey.isNullOrBlank()) return

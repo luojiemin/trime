@@ -67,7 +67,6 @@ class TlsKeyBackupStaticGateTest :
                     "sharedpref" to setOf("trime_kimi_secure.xml", "trime_provider_keys_secure.xml"),
                     "file" to setOf("ai_history/", "jarvis_memory/", "vocab/", "vocab_book/", "audit/"),
                     "database" to setOf("clipboard.db"),
-                    "cache" to setOf("."),
                 )
 
                 fun assertExcludes(parent: Element) {
@@ -79,6 +78,7 @@ class TlsKeyBackupStaticGateTest :
                     }
                     for ((domain, paths) in required) {
                         for (p in paths) got.contains(domain to p) shouldBe true
+                        got.none { it.first == "cache" } shouldBe true
                     }
                     got.any { it.first == "database" && it.second.startsWith("clipboard.db") } shouldBe true
                 }

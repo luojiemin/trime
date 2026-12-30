@@ -138,9 +138,20 @@ object VocabBookPolicy {
         return sb.toString()
     }
 
+    internal fun csvNeutralizeFormula(raw: String): String {
+        val firstMeaningful = raw.firstOrNull { !it.isWhitespace() && !it.isISOControl() }
+        val hasControlLead = raw.isNotEmpty() && raw[0].isISOControl()
+        return if (hasControlLead || firstMeaningful == '=' || firstMeaningful == '+' || firstMeaningful == '-' || firstMeaningful == '@') {
+            "'$raw"
+        } else {
+            raw
+        }
+    }
+
     private fun csvCell(raw: String): String {
         val flat = raw.replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ')
-        return "\"" + flat.replace("\"", "\"\"") + "\""
+        val safe = csvNeutralizeFormula(flat)
+        return "\"" + safe.replace("\"", "\"\"") + "\""
     }
 
     fun toCsv(items: List<VocabEntry>): String {
@@ -230,7 +241,10 @@ class FileVocabBookRepository(
 
     private fun itemsCurrent(current: List<VocabEntry>): List<VocabEntry> {
         val sorted = VocabBookPolicy.sortAndCap(current, maxEntries)
-        if (sorted.size != current.size) saveToDisk(sorted)
+        if (sorted.size != current.size) {
+            cached = sorted
+            saveToDisk(sorted)
+        }
         return sorted
     }
 
@@ -282,18 +296,28 @@ class FileVocabBookRepository(
             dir.mkdirs()
             val tmp = File(dir, "$FILE_NAME.tmp")
             tmp.writeText(json.encodeToString(Envelope.serializer(), Envelope(items)), Charsets.UTF_8)
-            val moved = runCatching {
+            val movedAtomically = runCatching {
                 java.nio.file.Files.move(
                     tmp.toPath(),
                     targetFile.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
                     java.nio.file.StandardCopyOption.REPLACE_EXISTING,
                 )
                 true
             }.getOrDefault(false)
-            if (!moved) {
-                if (targetFile.exists()) targetFile.delete()
-                tmp.copyTo(targetFile, overwrite = true)
-                tmp.delete()
+            if (!movedAtomically) {
+                val movedFallback = runCatching {
+                    java.nio.file.Files.move(
+                        tmp.toPath(),
+                        targetFile.toPath(),
+                        java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    )
+                    true
+                }.getOrDefault(false)
+                if (!movedFallback) {
+                    tmp.copyTo(targetFile, overwrite = true)
+                    tmp.delete()
+                }
             }
         }
     }

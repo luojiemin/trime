@@ -15,5 +15,4 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <exclude domain="database" path="clipboard.db-wal" />
     <exclude domain="database" path="clipboard.db-shm" />
     <exclude domain="database" path="clipboard.db-journal" />
-    <exclude domain="cache" path="." />
 </full-backup-content>
