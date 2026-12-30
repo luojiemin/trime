@@ -599,6 +599,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         chatContainer = null
         historyContainer = null
         historySearchEdit = null
+        historySearchQuery = ""
         historyRowsBox = null
         historyClearBtn = null
         expandSessionBtn = null
