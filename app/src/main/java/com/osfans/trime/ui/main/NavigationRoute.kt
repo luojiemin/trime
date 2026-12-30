@@ -18,6 +18,7 @@ import com.osfans.trime.ui.main.settings.KeyboardSettingsFragment
 import com.osfans.trime.ui.main.settings.KimiSettingsFragment
 import com.osfans.trime.ui.main.settings.ObsidianSettingsFragment
 import com.osfans.trime.ui.main.settings.ProfileSettingsFragment
+import com.osfans.trime.ui.main.settings.ScreenAssistSettingsFragment
 import com.osfans.trime.ui.main.settings.VoiceSettingsFragment
 import com.osfans.trime.ui.main.settings.schema.SchemaListFragment
 import com.osfans.trime.ui.main.settings.theme.ThemeSettingsFragment
@@ -51,6 +52,9 @@ sealed class NavigationRoute : Parcelable {
 
     @Serializable
     data object Voice : NavigationRoute()
+
+    @Serializable
+    data object ScreenAssist : NavigationRoute()
 
     @Serializable
     data object VirtualKeyboard : NavigationRoute()
@@ -105,6 +109,9 @@ sealed class NavigationRoute : Parcelable {
             }
             fragment<VoiceSettingsFragment, Voice> {
                 label = ctx.getString(R.string.voice_settings)
+            }
+            fragment<ScreenAssistSettingsFragment, ScreenAssist> {
+                label = ctx.getString(R.string.screen_assist_settings)
             }
             fragment<KeyboardSettingsFragment, VirtualKeyboard> {
                 label = ctx.getString(R.string.virtual_keyboard)

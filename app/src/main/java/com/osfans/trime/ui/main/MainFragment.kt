@@ -83,6 +83,11 @@ class MainFragment : PaddingPreferenceFragment() {
                     NavigationRoute.Voice,
                 )
                 addDestinationPreference(
+                    R.string.screen_assist_settings,
+                    R.drawable.ic_baseline_tune_24,
+                    NavigationRoute.ScreenAssist,
+                )
+                addDestinationPreference(
                     R.string.virtual_keyboard,
                     R.drawable.ic_baseline_keyboard_24,
                     NavigationRoute.VirtualKeyboard,

@@ -428,6 +428,7 @@ class InputView(
         info: EditorInfo,
         restarting: Boolean = false,
     ) {
+        com.osfans.trime.screenassist.ScreenAssistImePrivacy.updateFromEditor(info.imeOptions, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
         updateEnterKeyLabel(info)
         broadcaster.onStartInput(info)
         if (!restarting) {
@@ -444,6 +445,7 @@ class InputView(
     }
 
     fun onInputSessionEnded() {
+        com.osfans.trime.screenassist.ScreenAssistImePrivacy.clear()
         TextSelectionMode.exit()
         voiceWindow.onInputSessionEnded()
         runCatching { wenyanAiBar.onInputSessionEnded() }

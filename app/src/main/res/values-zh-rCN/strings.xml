@@ -283,4 +283,5 @@
     <string name="voice_language_en">仅英文</string>
     <string name="voice_request_summary">实际请求参数</string>
     <string name="voice_request_summary_format">EXTRA_LANGUAGE=%1$s · EXTRA_LANGUAGE_PREFERENCES=%2$s（实际支持的语言由设备识别服务决定）</string>
+    <string name="screen_assist_settings">屏幕助手（无障碍与悬浮球）</string>
 </resources>
