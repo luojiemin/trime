@@ -57,7 +57,9 @@ class JarvisVisionController(
 
         fun onSessionUpdated(session: AiChatSession?)
 
-        fun onExternalPickerActive(active: Boolean)
+        fun onExternalCaptureLaunched(requestId: String, mode: String)
+
+        fun onExternalCaptureFinished(requestId: String)
 
         fun checkVisionGate(): ScreenSafetyGate.Decision
 
@@ -189,7 +191,7 @@ class JarvisVisionController(
         val reqId = UUID.randomUUID().toString()
         activeRequestId = reqId
         activeMode = mode
-        callbacks.onExternalPickerActive(true)
+        callbacks.onExternalCaptureLaunched(reqId, mode)
         infoView?.text = if (mode == JarvisVisionProxyActivity.MODE_CAMERA) "已打开系统相机（不申请 CAMERA 权限）…" else "已打开系统选图（Photo Picker）…"
         val cb: (String, Boolean, String?, String?) -> Unit = { returnedReq, ok, uri, err ->
             mainHandler.post { onProxyCallback(reqId, returnedReq, ok, uri, err) }
@@ -206,8 +208,11 @@ class JarvisVisionController(
     }
 
     private fun onProxyCallback(expectedId: String, returnedId: String, ok: Boolean, uriString: String?, errorCode: String?) {
-        if (expectedId != returnedId || activeRequestId != expectedId) return
-        callbacks.onExternalPickerActive(false)
+        if (expectedId != returnedId || activeRequestId != expectedId) {
+            JarvisVisionProxyActivity.discardTempFile(returnedId)
+            return
+        }
+        callbacks.onExternalCaptureFinished(expectedId)
         if (released) return
         if (!ok || uriString.isNullOrBlank()) {
             JarvisVisionProxyActivity.discardTempFile(expectedId)
@@ -386,8 +391,10 @@ class JarvisVisionController(
         aiJob = null
         val req = activeRequestId
         activeRequestId = null
-        if (req != null) JarvisVisionProxyActivity.discardTempFile(req)
-        callbacks.onExternalPickerActive(false)
+        if (req != null) {
+            JarvisVisionProxyActivity.discardTempFile(req)
+            callbacks.onExternalCaptureFinished(req)
+        }
         val cb = proxyCallbackRef
         if (cb != null && JarvisVisionProxyActivity.pendingCallback === cb) JarvisVisionProxyActivity.pendingCallback = null
         proxyCallbackRef = null

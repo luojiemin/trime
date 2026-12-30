@@ -139,7 +139,27 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     private var jarvisVoiceChipView: TextView? = null
     private var jarvisCameraChipView: TextView? = null
     private var jarvisPickChipView: TextView? = null
-    private var jarvisExternalIntentActive = false
+    private var jarvisExternalCaptureState = com.osfans.trime.jarvis.vision.ExternalCapturePolicy.State()
+    private val jarvisExternalExpectedPackages: Set<String>
+        get() = setOf(
+            "com.android.camera",
+            "com.vivo.camera",
+            "com.android.photopicker",
+            "com.google.android.photopicker",
+            "com.android.providers.media.module",
+            "com.android.documentsui",
+            "com.google.android.documentsui",
+        ) + runCatching {
+            packageManager.queryIntentActivities(android.content.Intent("android.media.action.IMAGE_CAPTURE"), 0)
+                .mapNotNull { it.activityInfo?.packageName }
+        }.getOrDefault(emptyList()) + runCatching {
+            packageManager.queryIntentActivities(android.content.Intent("android.provider.action.PICK_IMAGES").setType("image/*"), 0)
+                .mapNotNull { it.activityInfo?.packageName }
+        }.getOrDefault(emptyList())
+
+    private val jarvisExternalTimeoutRunnable = Runnable {
+        handleJarvisExternalTimeout()
+    }
     private var lastFetchedWeb: WebPageFetcher.FetchedPage? = null
     private var lastWebFetchErrorCode = ""
     private var lastWebSourceUrl = ""
@@ -262,7 +282,36 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!ScreenAssistLifecyclePolicy.allowsCaptureReadOrNetwork(AppPrefs.defaultInstance().screenAssist.enabled.getValue(), true)) return
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            if (panelView != null && !isDeviceKeyguardLocked() && jarvisExternalIntentActive) return
+            if (panelView != null && jarvisExternalCaptureState.inFlight && !isDeviceKeyguardLocked()) {
+                val activeWin = windows.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.isActive }?.root
+                val activePkgNow = try {
+                    activeWin?.packageName?.toString()
+                } finally {
+                    activeWin?.let { runCatching { it.recycle() } }
+                }
+                val res = com.osfans.trime.jarvis.vision.ExternalCapturePolicy.onWindowChanged(
+                    current = jarvisExternalCaptureState,
+                    windowPackage = event.packageName?.toString(),
+                    activeAppPackage = activePkgNow,
+                    expectedSystemPackages = jarvisExternalExpectedPackages,
+                    ownPackageName = packageName,
+                    nowElapsedMs = SystemClock.elapsedRealtime(),
+                )
+                jarvisExternalCaptureState = res.state
+                when (res.action) {
+                    com.osfans.trime.jarvis.vision.ExternalCapturePolicy.Action.HIDE_PANEL_KEEP_SESSION -> {
+                        panelView?.visibility = View.GONE
+                        return
+                    }
+
+                    com.osfans.trime.jarvis.vision.ExternalCapturePolicy.Action.CLEANUP_CLOSE_SESSION -> {
+                        handleJarvisExternalCleanup(res.reason)
+                        return
+                    }
+
+                    else -> Unit
+                }
+            }
             val pkg = event.packageName?.toString()
             if (panelView != null && isDeviceKeyguardLocked()) {
                 closePanel(discard = true, reason = "keyguard_locked_cancel")
@@ -2391,6 +2440,8 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             .put("jarvisVoiceTtsActive", jarvisVoiceController?.debugTtsActive() == true)
             .put("jarvisVoiceSessionActive", jarvisVoiceController?.debugSessionActive() == true)
             .put("jarvisVoiceStatusNote", jarvisVoiceController?.debugStatusNote() ?: "")
+            .put("jarvisExternalCaptureInFlight", jarvisExternalCaptureState.inFlight)
+            .put("jarvisExternalCaptureRequestId", jarvisExternalCaptureState.requestId ?: "")
             .put("jarvisVisionSectionVisible", jarvisVisionController?.debugIsSectionVisible() == true)
             .put("jarvisVisionHasPendingImage", jarvisVisionController?.debugHasPendingImage() == true)
             .put("jarvisVisionMaxEdge", jarvisVisionController?.debugPendingImageMaxEdge() ?: 0)
@@ -3128,8 +3179,34 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
 
     private fun isDeviceKeyguardLocked(): Boolean = runCatching { getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true }.getOrDefault(false)
 
+    private fun handleJarvisExternalTimeout() {
+        val now = SystemClock.elapsedRealtime()
+        val res = com.osfans.trime.jarvis.vision.ExternalCapturePolicy.onTimeout(jarvisExternalCaptureState, now)
+        when (res.action) {
+            com.osfans.trime.jarvis.vision.ExternalCapturePolicy.Action.CLEANUP_CLOSE_SESSION -> handleJarvisExternalCleanup(res.reason)
+
+            com.osfans.trime.jarvis.vision.ExternalCapturePolicy.Action.HIDE_PANEL_KEEP_SESSION -> {
+                jarvisExternalCaptureState = res.state
+                if (res.state.inFlight) {
+                    val remain = (com.osfans.trime.jarvis.vision.ExternalCapturePolicy.TIMEOUT_MS - (now - res.state.startedAtElapsedMs)).coerceAtLeast(500L)
+                    mainHandler.postDelayed(jarvisExternalTimeoutRunnable, remain)
+                }
+            }
+
+            else -> Unit
+        }
+    }
+
+    private fun handleJarvisExternalCleanup(reason: String) {
+        mainHandler.removeCallbacks(jarvisExternalTimeoutRunnable)
+        jarvisExternalCaptureState = com.osfans.trime.jarvis.vision.ExternalCapturePolicy.State()
+        jarvisVisionController?.clearAndCancel(reason)
+        if (panelView != null) closePanel(discard = true, reason = reason)
+    }
+
     private fun releaseJarvisStageA() {
-        jarvisExternalIntentActive = false
+        jarvisExternalCaptureState = com.osfans.trime.jarvis.vision.ExternalCapturePolicy.State()
+        mainHandler.removeCallbacks(jarvisExternalTimeoutRunnable)
         jarvisVoiceController?.releaseAll()
         jarvisVisionController?.releaseAll()
         jarvisVoiceController = null
@@ -3172,15 +3249,41 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                         activeChatSession = session
                     }
 
-                    override fun onExternalPickerActive(active: Boolean) {
+                    override fun onExternalCaptureLaunched(requestId: String, mode: String) {
                         mainHandler.post {
-                            jarvisExternalIntentActive = active
-                            val pv = panelView ?: return@post
-                            if (active) {
-                                pv.visibility = View.GONE
-                            } else {
-                                pv.visibility = View.VISIBLE
+                            val res = com.osfans.trime.jarvis.vision.ExternalCapturePolicy.launch(
+                                requestId = requestId,
+                                mode = mode,
+                                nowElapsedMs = SystemClock.elapsedRealtime(),
+                            )
+                            jarvisExternalCaptureState = res.state
+                            mainHandler.removeCallbacks(jarvisExternalTimeoutRunnable)
+                            mainHandler.postDelayed(
+                                jarvisExternalTimeoutRunnable,
+                                (com.osfans.trime.jarvis.vision.ExternalCapturePolicy.TIMEOUT_MS - 200L).coerceAtLeast(1_000L),
+                            )
+                            if (res.action == com.osfans.trime.jarvis.vision.ExternalCapturePolicy.Action.HIDE_PANEL_KEEP_SESSION) {
+                                panelView?.visibility = View.GONE
+                            }
+                        }
+                    }
+
+                    override fun onExternalCaptureFinished(requestId: String) {
+                        mainHandler.post {
+                            val res = com.osfans.trime.jarvis.vision.ExternalCapturePolicy.onProxyFinished(
+                                jarvisExternalCaptureState,
+                                requestId,
+                                SystemClock.elapsedRealtime(),
+                            )
+                            if (res.action != com.osfans.trime.jarvis.vision.ExternalCapturePolicy.Action.IDLE) {
+                                jarvisExternalCaptureState = res.state
+                                mainHandler.removeCallbacks(jarvisExternalTimeoutRunnable)
+                            }
+                            if (res.action == com.osfans.trime.jarvis.vision.ExternalCapturePolicy.Action.RESTORE_PANEL_HANDLE_RESULT) {
+                                panelView?.visibility = View.VISIBLE
                                 updatePanelPositionForKeyboard()
+                            } else if (res.action == com.osfans.trime.jarvis.vision.ExternalCapturePolicy.Action.CLEANUP_CLOSE_SESSION) {
+                                handleJarvisExternalCleanup(res.reason)
                             }
                         }
                     }
