@@ -100,6 +100,14 @@ class VoiceCleanupTestReceiver : BroadcastReceiver() {
                         )
                     }
 
+                    "vocab_fill" -> android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        val act = com.osfans.trime.ui.vocab.VocabBookActivity.debugActive
+                        act?.debugFillByDesc(
+                            intent.getStringExtra("desc") ?: "",
+                            intent.getStringExtra("value") ?: "",
+                        )
+                    }
+
                     "toolbar_translate" -> {
                         com.osfans.trime.ime.core.TrimeInputMethodService.debugActiveInstance?.get()?.openToolbarTranslateCard()
                     }

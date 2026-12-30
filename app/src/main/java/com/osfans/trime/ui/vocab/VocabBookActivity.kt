@@ -156,6 +156,34 @@ class VocabBookActivity : AppCompatActivity() {
 
         setContentView(root)
         renderList()
+        debugActive = this
+    }
+
+    override fun onDestroy() {
+        if (debugActive === this) debugActive = null
+        super.onDestroy()
+    }
+
+    fun debugFillByDesc(desc: String, value: String): Boolean {
+        fun findByDesc(v: View): View? {
+            if (v.contentDescription?.toString() == desc) return v
+            if (v is android.view.ViewGroup) {
+                for (i in 0 until v.childCount) {
+                    val hit = findByDesc(v.getChildAt(i) ?: continue)
+                    if (hit != null) return hit
+                }
+            }
+            return null
+        }
+        val target = findByDesc(window.decorView) as? EditText ?: return false
+        target.setText(value)
+        target.setSelection(target.text.length)
+        return true
+    }
+
+    companion object {
+        @Volatile
+        var debugActive: VocabBookActivity? = null
     }
 
     private fun makeBtn(label: String, desc: String, onClick: () -> Unit): TextView = TextView(this).apply {
