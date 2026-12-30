@@ -275,6 +275,8 @@
     <string name="toolbar_show_polish">Toolbar: show Polish button</string>
     <string name="toolbar_show_clipboard">Toolbar: show Clipboard button</string>
     <string name="toolbar_show_undo">Toolbar: show Undo button</string>
+    <string name="symbol_keyboard_entry">Symbols keyboard</string>
+    <string name="number_keyboard_entry">Number keyboard</string>
     <string name="obsidian_auth_status">Persisted SAF authorization</string>
     <string name="obsidian_auth_none_summary">No vault selected yet</string>
     <string name="obsidian_auth_flags_summary">Persisted permissions: read %1$s / write %2$s</string>

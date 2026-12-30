@@ -75,6 +75,7 @@ data class AiChatRequest(
     val images: List<AiImagePart> = emptyList(),
     val jsonMode: Boolean = false,
     val reasoningEffort: String = "low",
+    val maxTokens: Int? = null,
 )
 
 interface AiChatProvider {

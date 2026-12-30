@@ -58,6 +58,7 @@ object OpenAiChatBodyBuilder {
         } else {
             root["thinking"] = JsonObject(mapOf("type" to JsonPrimitive("disabled")))
         }
+        request.maxTokens?.let { root["max_tokens"] = JsonPrimitive(it) }
         return JsonObject(root).toString()
     }
 }
@@ -86,10 +87,11 @@ object GeminiBodyBuilder {
         root["contents"] = JsonArray(
             listOf(JsonObject(mapOf("role" to JsonPrimitive("user"), "parts" to JsonArray(parts)))),
         )
-        if (request.jsonMode) {
-            root["generationConfig"] = JsonObject(
-                mapOf("responseMimeType" to JsonPrimitive("application/json")),
-            )
+        if (request.jsonMode || request.maxTokens != null) {
+            val gc = mutableMapOf<String, JsonElement>()
+            if (request.jsonMode) gc["responseMimeType"] = JsonPrimitive("application/json")
+            request.maxTokens?.let { gc["maxOutputTokens"] = JsonPrimitive(it) }
+            root["generationConfig"] = JsonObject(gc)
         }
         return JsonObject(root).toString()
     }

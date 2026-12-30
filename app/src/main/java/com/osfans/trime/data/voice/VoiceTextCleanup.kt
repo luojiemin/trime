@@ -15,11 +15,12 @@ import kotlinx.coroutines.withTimeoutOrNull
 object VoiceTextCleanup {
     const val OFF = "off"
     const val LIGHT = "light"
-    const val DEFAULT_TIMEOUT_MS = 6_000L
+    const val DEFAULT_TIMEOUT_MS = 3_500L
+    const val MIN_CHARS_FOR_AI = 5
 
     fun systemPrompt(): String = "你是语音转写文本的轻度整理助手。只做三件事：添加正确的标点符号、删除无意义的口头禅与重复字词、按语义合理分段。" +
         "必须保留原意与原语言（中英文混合保持原语言），不要回答问题、不要新增或删除事实、不要改写成正式公文。" +
-        "直接输出整理后的正文，不加引号、标题、前缀或解释。"
+        "直接输出整理后的正文，不加引号、标题、前缀或解释；不要扩写，整理后长度不得超过原文。"
 
     data class CleanupOutcome(
         val text: String,
@@ -43,6 +44,7 @@ object VoiceTextCleanup {
                 images = emptyList(),
                 jsonMode = false,
                 reasoningEffort = "low",
+                maxTokens = (user.length * 2 + 32).coerceIn(48, 1024),
             ),
         )
     }
@@ -55,6 +57,7 @@ object VoiceTextCleanup {
         call: suspend (String, String) -> AiCallResult,
     ): CleanupOutcome {
         if (mode != LIGHT || rawText.isBlank()) return CleanupOutcome(rawText, usedAi = false, statusNote = "")
+        if (rawText.trim().length < MIN_CHARS_FOR_AI) return CleanupOutcome(rawText, usedAi = false, statusNote = "")
         if (!hasApiKey) {
             return CleanupOutcome(rawText, usedAi = false, statusNote = "未配置语音整理API Key，已上屏原始语音结果")
         }
@@ -68,8 +71,15 @@ object VoiceTextCleanup {
             }
         }
         return when {
-            res is AiCallResult.Success && res.text.isNotBlank() ->
-                CleanupOutcome(res.text.trim(), usedAi = true, statusNote = "语音已轻度整理上屏")
+            res is AiCallResult.Success && res.text.isNotBlank() -> {
+                val cleaned = res.text.trim()
+                val maxAllowed = rawText.length + maxOf(8, rawText.length / 4)
+                if (cleaned.length > maxAllowed) {
+                    CleanupOutcome(rawText, usedAi = false, statusNote = "语音整理结果异常扩写，已上屏原始结果")
+                } else {
+                    CleanupOutcome(cleaned, usedAi = true, statusNote = "语音已轻度整理上屏")
+                }
+            }
 
             res == null ->
                 CleanupOutcome(rawText, usedAi = false, statusNote = "语音整理超时，已上屏原始结果")

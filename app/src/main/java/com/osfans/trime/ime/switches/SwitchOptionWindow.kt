@@ -23,7 +23,9 @@ import com.osfans.trime.ime.bar.ui.ToolButton
 import com.osfans.trime.ime.broadcast.InputBroadcastReceiver
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.dialog.EnabledSchemaPickerDialog
+import com.osfans.trime.ime.keyboard.KeyboardWindow
 import com.osfans.trime.ime.window.BoardWindow
+import com.osfans.trime.ime.window.BoardWindowManager
 import com.osfans.trime.ui.main.settings.ThemePickerDialog
 import com.osfans.trime.util.AppUtils
 import kotlinx.coroutines.launch
@@ -41,12 +43,24 @@ class SwitchOptionWindow(di: DI) :
     BoardWindow.BarBoardWindow(di),
     InputBroadcastReceiver {
     private val service: TrimeInputMethodService by instance()
+    private val keyboardWindow: KeyboardWindow by instance()
+    private val windowManager: BoardWindowManager by instance()
     private val rime: RimeSession by instance()
     private val scope: ThemeScope by instance()
     private val theme: Theme get() = scope.theme
 
     private val staticEntries by lazy {
         arrayOf(
+            SwitchOptionEntry.Static(
+                context.getString(R.string.symbol_keyboard_entry),
+                R.drawable.ic_baseline_symbols_24,
+                SwitchOptionEntry.Static.Type.SymbolsKeyboard,
+            ),
+            SwitchOptionEntry.Static(
+                context.getString(R.string.number_keyboard_entry),
+                R.drawable.ic_baseline_number_24,
+                SwitchOptionEntry.Static.Type.NumberKeyboard,
+            ),
             SwitchOptionEntry.Static(
                 context.getString(R.string.theme),
                 R.drawable.ic_baseline_color_lens_24,
@@ -105,6 +119,16 @@ class SwitchOptionWindow(di: DI) :
             ) {
                 when (entry) {
                     is SwitchOptionEntry.Static -> when (entry.type) {
+                        SwitchOptionEntry.Static.Type.SymbolsKeyboard -> {
+                            windowManager.attachWindow(keyboardWindow)
+                            keyboardWindow.switchKeyboard("symbols")
+                        }
+
+                        SwitchOptionEntry.Static.Type.NumberKeyboard -> {
+                            windowManager.attachWindow(keyboardWindow)
+                            keyboardWindow.switchKeyboard("number")
+                        }
+
                         SwitchOptionEntry.Static.Type.SchemaList -> showDialog { r ->
                             EnabledSchemaPickerDialog.build(r, service.lifecycleScope, context) {
                                 setNegativeButton(R.string.enable_schemata) { _, _ ->

@@ -140,6 +140,10 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     return
                 }
 
+                if (service.ctrlKeyController.tryInterceptCombo(action)) {
+                    return
+                }
+
                 val text = action.getText(KeyboardWindow.currentKeyboard)
                 val shouldHandle = when {
                     action.commit.isNotEmpty() -> {
@@ -213,6 +217,8 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     "editor_send" -> service.performEditorSendAction()
                     "input_undo" -> service.inputUndoRunner.undo()
                     "space_hold_voice" -> service.spaceHoldVoice.onLongPressThresholdReached()
+                    "ctrl_key_tap" -> service.ctrlKeyController.onCtrlTap()
+                    "tab_key_long" -> service.ctrlKeyController.onTabLongPress()
                     "ime_mode" -> KeyboardMode.fromWireName(arg)?.let { keyboardModeManager.switchTo(it) }
                     "kimi_ai" -> aiCardController.start(arg)
                     "ob_action" -> p4DispatchController.runOption(arg)

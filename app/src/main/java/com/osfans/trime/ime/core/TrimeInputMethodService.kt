@@ -648,6 +648,10 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         com.osfans.trime.ime.voice.SpaceHoldVoiceController(this)
     }
 
+    val ctrlKeyController: com.osfans.trime.ime.keyboard.CtrlKeyController by lazy {
+        com.osfans.trime.ime.keyboard.CtrlKeyController(this)
+    }
+
     fun performEditorSendAction() {
         handleReturnKey()
     }
@@ -807,6 +811,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         event: KeyEvent,
     ): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK && spaceHoldVoice.onBackPressed()) {
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_BACK && ctrlKeyController.onBackPressed()) {
             return true
         }
         if (event.action == KeyEvent.ACTION_DOWN && TextSelectionMode.active && TextSelectionMode.handleHardwareDown(this, keyCode)) {

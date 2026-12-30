@@ -87,7 +87,7 @@ class TraditionalLayoutAndAuxTest :
 
             then("bottom row has no duplicate Shift or BackSpace and keeps mode/symbol/space/enter functions") {
                 rows[4].map { plainClick(it) } shouldBe listOf(
-                    "Keyboard_symbols", "Mode_switch", "space", ";", ",", ".", "/", "'", "Return",
+                    "Ctrl_key", "Mode_switch", "space", ";", ",", ".", "/", "'", "Return",
                 )
                 rows[4].mapNotNull { plainClick(it) }.contains("Shift_L") shouldBe false
                 rows[4].mapNotNull { plainClick(it) }.contains("BackSpace") shouldBe false
@@ -124,7 +124,9 @@ class TraditionalLayoutAndAuxTest :
             }
 
             then("symbol/number switch, schema/mode switch, space and Return capabilities stay") {
-                byClick.getValue("Keyboard_symbols").longClick shouldBe KeyActionToken.Plain("Keyboard_number")
+                byClick.getValue("Ctrl_key").longClick shouldBe KeyActionToken.Plain("Tab_key")
+                theme.presetKeys.getValue("Keyboard_symbols").select shouldBe "symbols"
+                theme.presetKeys.getValue("Keyboard_number").select shouldBe "number"
                 byClick.getValue("Mode_switch").longClick shouldBe KeyActionToken.Plain("Menu")
                 byClick.getValue("space").width shouldBe 24f
                 byClick.getValue("Return").longClick shouldBe KeyActionToken.Plain("Editor_send")

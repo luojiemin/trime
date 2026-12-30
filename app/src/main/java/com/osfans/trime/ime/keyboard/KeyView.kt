@@ -46,6 +46,8 @@ class KeyView(
     private var spaceHoldOverlay: String? = null
     private val isSpaceHoldKey: Boolean
         get() = key.getAction(KeyBehavior.LONG_CLICK)?.command == "space_hold_voice"
+    private val isCtrlLatchKey: Boolean
+        get() = key.getAction(KeyBehavior.CLICK)?.command == "ctrl_key_tap"
     override fun isPressed(): Boolean = keyPressed
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -203,6 +205,20 @@ class KeyView(
             setPressedState(false)
             dismissPopupPreview()
         }
+    }
+
+    fun setCtrlLatchVisual(active: Boolean) {
+        if (isCtrlLatchKey) setPressedState(active)
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (isCtrlLatchKey) service.ctrlKeyController.registerView(this)
+    }
+
+    override fun onDetachedFromWindow() {
+        if (isCtrlLatchKey) service.ctrlKeyController.unregisterView(this)
+        super.onDetachedFromWindow()
     }
 
     fun setSpaceHoldOverlay(text: String?) {
