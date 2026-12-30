@@ -120,8 +120,8 @@ class VocabBookActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        tools.addView(makeBtn("导出 Markdown", "vocab_export_md") { export("md") }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(6) })
-        tools.addView(makeBtn("导出 CSV", "vocab_export_csv") { export("csv") }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(6) })
+        tools.addView(makeBtn("导出MD", "vocab_export_md") { export("md") }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(6) })
+        tools.addView(makeBtn("导出CSV", "vocab_export_csv") { export("csv") }, LinearLayout.LayoutParams(0, dp(38), 1f).apply { rightMargin = dp(6) })
         autoMeaningSwitch = CheckBox(this).apply {
             text = "自动AI释义"
             textSize = 12f

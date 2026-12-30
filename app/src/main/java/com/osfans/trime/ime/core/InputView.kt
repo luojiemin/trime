@@ -361,7 +361,7 @@ class InputView(
         collectTextView(this, "切换浮动键盘", menuTexts)
         val menuView = menuTexts.firstOrNull { it.isShown }
         val saMenuTexts = mutableListOf<TextView>()
-        collectTextViewPrefix(this, "屏幕助手：", saMenuTexts)
+        collectTextViewPrefix(this, "屏助", saMenuTexts)
         val saMenuView = saMenuTexts.firstOrNull { it.isShown }
         val trMenuTexts = mutableListOf<TextView>()
         collectTextView(this, "翻译选区", trMenuTexts)

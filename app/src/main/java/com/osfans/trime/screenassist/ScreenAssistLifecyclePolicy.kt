@@ -24,21 +24,21 @@ object ScreenAssistLifecyclePolicy {
 
     fun quickMenuState(screenAssistEnabled: Boolean, accessibilityGranted: Boolean): QuickMenuState = when {
         !accessibilityGranted -> QuickMenuState(
-            label = "屏幕助手：启用(需授权)",
+            label = "屏助(需授权)",
             action = QuickAction.OPEN_ACCESSIBILITY_SETTINGS,
             enabledAfterAction = false,
             explanation = "无障碍尚未授权，需先跳转系统无障碍设置开启 Trime 屏幕助手服务",
         )
 
         screenAssistEnabled -> QuickMenuState(
-            label = "屏幕助手：退出",
+            label = "屏助：退出",
             action = QuickAction.EXIT,
             enabledAfterAction = false,
             explanation = EXIT_NOTE,
         )
 
         else -> QuickMenuState(
-            label = "屏幕助手：启用",
+            label = "屏助：启用",
             action = QuickAction.ENABLE,
             enabledAfterAction = true,
             explanation = "无障碍已授权，一键启用悬浮球，无需进入主设置",
