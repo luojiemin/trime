@@ -201,6 +201,17 @@ class KimiSettingsFragment : PaddingPreferenceFragment() {
             )
             addPreference(
                 ListPreference(ctx).apply {
+                    key = AppPrefs.Kimi.TRANSLATE_TARGET
+                    isIconSpaceReserved = false
+                    title = "翻译默认目标语言（问AI / 屏AI 翻译）"
+                    entries = arrayOf("中英互译自动（默认）", "中文", "English")
+                    entryValues = arrayOf("auto_zh_en", "zh", "en")
+                    setDefaultValue("auto_zh_en")
+                    summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+                },
+            )
+            addPreference(
+                ListPreference(ctx).apply {
                     key = AppPrefs.Kimi.HISTORY_RETENTION
                     isIconSpaceReserved = false
                     title = "AI 历史会话保留期"
@@ -208,6 +219,26 @@ class KimiSettingsFragment : PaddingPreferenceFragment() {
                     entryValues = arrayOf("7", "30", "forever")
                     setDefaultValue("30")
                     summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+                },
+            )
+            addPreference(
+                SwitchPreference(ctx).apply {
+                    key = AppPrefs.Kimi.VOCAB_AUTO_MEANING
+                    isIconSpaceReserved = false
+                    title = "生词本自动 AI 释义（默认关闭）"
+                    summary = "默认关闭：加入生词只在本地保存，不额外请求 AI；开启后仅在非敏感且隐私闸通过时自动请求释义（不写入问历史）。也可在生词本内手动点「AI释义」。"
+                    setDefaultValue(false)
+                },
+            )
+            addPreference(
+                androidx.preference.Preference(ctx).apply {
+                    isIconSpaceReserved = false
+                    title = "本地生词本"
+                    summary = "查看、搜索、编辑释义、删除与导出 Markdown/CSV（仅存私有目录，不写入 Obsidian）"
+                    setOnPreferenceClickListener {
+                        ctx.startActivity(android.content.Intent(ctx, com.osfans.trime.ui.vocab.VocabBookActivity::class.java))
+                        true
+                    }
                 },
             )
             addPreference(

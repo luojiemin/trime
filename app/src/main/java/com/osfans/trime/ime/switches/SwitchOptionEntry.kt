@@ -23,6 +23,9 @@ sealed class SwitchOptionEntry(
             SymbolsKeyboard,
             NumberKeyboard,
             FloatingKeyboard,
+            ScreenAssistToggle,
+            ScreenAssistTranslate,
+            VocabBook,
         }
     }
 

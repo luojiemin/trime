@@ -54,6 +54,10 @@ class VoiceCleanupTestReceiver : BroadcastReceiver() {
                         com.osfans.trime.ime.ai.session.AiHistoryRuntime.repository(context).clearAll()
                     }
 
+                    key == "__CLEAR_VOCAB_BOOK__" -> {
+                        com.osfans.trime.ime.ai.vocab.VocabBookRuntime.repository(context).clearAll()
+                    }
+
                     key.isBlank() -> Unit
 
                     value == "__REMOVE__" -> editor.remove(key)
@@ -84,6 +88,25 @@ class VoiceCleanupTestReceiver : BroadcastReceiver() {
                     )
 
                     "marker_text" -> ScreenAssistTestActivity.setMarkerText(intent.getStringExtra("text") ?: "NEBULA7391")
+
+                    "set_web_url" -> android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugSetWebUrl(intent.getStringExtra("text") ?: "")
+                    }
+
+                    "open_vocab_activity" -> {
+                        context.startActivity(
+                            android.content.Intent(context, com.osfans.trime.ui.vocab.VocabBookActivity::class.java)
+                                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                        )
+                    }
+
+                    "toolbar_translate" -> {
+                        com.osfans.trime.ime.core.TrimeInputMethodService.debugActiveInstance?.get()?.openToolbarTranslateCard()
+                    }
+
+                    "toolbar_toggle_sa" -> {
+                        com.osfans.trime.ime.core.TrimeInputMethodService.debugActiveInstance?.get()?.toggleScreenAssistFromToolbar()
+                    }
 
                     "set_prompt" -> android.os.Handler(android.os.Looper.getMainLooper()).post {
                         com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugSetPromptText(intent.getStringExtra("text") ?: "")

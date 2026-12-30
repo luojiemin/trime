@@ -12,6 +12,8 @@ enum class AiSessionSource(val wire: String, val label: String) {
     KEYBOARD_ASK("keyboard_ask", "键盘问AI"),
     SCREEN_IMAGE("screen_image", "问屏幕"),
     SCREEN_TEXT("screen_text", "问文字"),
+    TRANSLATE("translate", "翻译"),
+    WEB_PAGE("web_page", "读网页"),
     ;
 
     companion object {

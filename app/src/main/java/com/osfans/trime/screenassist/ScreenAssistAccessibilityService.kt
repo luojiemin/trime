@@ -30,10 +30,12 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
@@ -57,11 +59,17 @@ import com.osfans.trime.ime.ai.session.AiHistoryRuntime
 import com.osfans.trime.ime.ai.session.AiSessionResult
 import com.osfans.trime.ime.ai.session.AiSessionRunner
 import com.osfans.trime.ime.ai.session.AiSessionSource
+import com.osfans.trime.ime.ai.session.AiTranslatePolicy
 import com.osfans.trime.ime.ai.session.AiTurnKind
 import com.osfans.trime.ime.ai.session.RunTurnParams
 import com.osfans.trime.ime.ai.session.RunnerEndpoint
+import com.osfans.trime.ime.ai.vocab.VocabBookPolicy
+import com.osfans.trime.ime.ai.vocab.VocabBookRuntime
+import com.osfans.trime.ime.ai.vocab.VocabEntry
 import com.osfans.trime.ime.floating.FloatingImeState
 import com.osfans.trime.ime.floating.PolicyRect
+import com.osfans.trime.screenassist.web.WebActionPolicy
+import com.osfans.trime.screenassist.web.WebPageFetcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -108,8 +116,34 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     private var expandSessionBtn: TextView? = null
     private var continueTruncBtn: TextView? = null
     private var snapshotUpdateBtn: TextView? = null
+    private var exitAssistBtn: TextView? = null
+    private var translateToolBtn: TextView? = null
+    private var translateTargetBtn: TextView? = null
+    private var readWebToolBtn: TextView? = null
+    private var vocabAddBtn: TextView? = null
+    private var vocabOpenBtn: TextView? = null
+    private var toolChipScroll: HorizontalScrollView? = null
+    private var webBox: LinearLayout? = null
+    private var webUrlEdit: EditText? = null
+    private var webFetchBtn: TextView? = null
+    private var webPreviewView: TextView? = null
+    private var webSummaryBtn: TextView? = null
+    private var webExplainBtn: TextView? = null
+    private var webTranslateBtn: TextView? = null
+    private var webAskBtn: TextView? = null
+    private var webPanelOpen = false
+    private var lastFetchedWeb: WebPageFetcher.FetchedPage? = null
+    private var lastWebFetchErrorCode = ""
+    private var lastWebSourceUrl = ""
+    private var webFetchJob: Job? = null
+    private var vocabAiJob: Job? = null
+    private var bubbleMenuView: View? = null
+    private var bubbleMenuHideRunnable: Runnable? = null
+    private val bubbleMenuButtonRefs = mutableListOf<Pair<String, View>>()
 
     private val historyRepository by lazy { AiHistoryRuntime.repository(this) }
+    private val vocabRepo by lazy { VocabBookRuntime.repository(this) }
+    private val webFetcher by lazy { WebPageFetcher() }
     private val sessionRunner by lazy {
         AiSessionRunner(historyRepository) { id -> providers.getOrPut(id) { AiProviders.create(id) } }
     }
@@ -165,7 +199,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
 
     private val showKeyboardRunnable: Runnable by lazy {
         Runnable {
-            val target = (if (panelMode == ScreenPanelMode.ASK_HISTORY) historySearchEdit else questionEdit) ?: return@Runnable
+            val target = keyboardTargetEdit() ?: return@Runnable
             if (panelView == null || !promptSession.editing) return@Runnable
             target.requestFocus()
             inputMethodManager.showSoftInput(target, InputMethodManager.SHOW_IMPLICIT)
@@ -186,8 +220,16 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     private val providers = mutableMapOf<AiProviderId, AiChatProvider>()
     private val prefChangeListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
-            AppPrefs.ScreenAssist.ENABLED -> mainHandler.post { updateBubbleVisibility() }
+            AppPrefs.ScreenAssist.ENABLED -> mainHandler.post {
+                if (!AppPrefs.defaultInstance().screenAssist.enabled.getValue()) {
+                    shutdownAssistantViews("pref_disabled")
+                } else {
+                    updateBubbleVisibility()
+                }
+            }
+
             AppPrefs.ScreenAssist.BUBBLE_EXPOSE -> mainHandler.post { refreshBubbleLayout() }
+
             AppPrefs.ScreenAssist.BUBBLE_IDLE_COLLAPSE -> mainHandler.post { scheduleBubbleIdleCollapse() }
         }
     }
@@ -210,6 +252,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     private fun preferenceManagerShared() = PreferenceManager.getDefaultSharedPreferences(this)
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (!ScreenAssistLifecyclePolicy.allowsCaptureReadOrNetwork(AppPrefs.defaultInstance().screenAssist.enabled.getValue(), true)) return
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val pkg = event.packageName?.toString()
             if (panelView != null && !pkg.isNullOrBlank() && pkg != cachedPkg && pkg != packageName && pkg != "com.android.systemui") {
@@ -353,6 +396,8 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         var startLpX = 0
         var startLpY = 0
         var moved = false
+        var longPressed = false
+        var longPressRunnable: Runnable? = null
         val touchSlop = dp(8)
         iv.setOnTouchListener { v, ev ->
             val params = bubbleLp ?: return@setOnTouchListener false
@@ -364,6 +409,16 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                     startLpX = params.x
                     startLpY = params.y
                     moved = false
+                    longPressed = false
+                    longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    val lpRun = Runnable {
+                        if (bubbleView === v && !moved) {
+                            longPressed = true
+                            showBubbleMenu()
+                        }
+                    }
+                    longPressRunnable = lpRun
+                    mainHandler.postDelayed(lpRun, 550L)
                     true
                 }
 
@@ -372,6 +427,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                     val dx = ev.rawX - downRawX
                     val dy = ev.rawY - downRawY
                     if (abs(dx) > touchSlop || abs(dy) > touchSlop) {
+                        longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                         if (!moved && bubbleCollapsed) {
                             expandBubble(updateLayout = false)
                             params.x = BubbleDockPolicy.dockedX(bubbleSide, size, bubbleVisibleW(), scrW, false, params.x)
@@ -396,15 +452,17 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                 }
 
                 MotionEvent.ACTION_UP -> {
-                    if (!moved) {
+                    longPressRunnable?.let { mainHandler.removeCallbacks(it) }
+                    if (!moved && !longPressed) {
                         v.performClick()
-                    } else {
+                    } else if (moved) {
                         applyBubbleDragRelease(params)
                     }
                     true
                 }
 
                 MotionEvent.ACTION_CANCEL -> {
+                    longPressRunnable?.let { mainHandler.removeCallbacks(it) }
                     persistBubblePlacement()
                     scheduleBubbleIdleCollapse()
                     true
@@ -561,9 +619,137 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
 
     private fun removeBubbleView() {
         mainHandler.removeCallbacks(idleBubbleRunnable)
+        removeBubbleMenu()
         bubbleView?.let { runCatching { windowManager.removeViewImmediate(it) } }
         bubbleView = null
         bubbleLp = null
+    }
+
+    private fun removeBubbleMenu() {
+        bubbleMenuHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        bubbleMenuHideRunnable = null
+        bubbleMenuView?.let { runCatching { windowManager.removeViewImmediate(it) } }
+        bubbleMenuView = null
+        bubbleMenuButtonRefs.clear()
+    }
+
+    private fun showBubbleMenu() {
+        removeBubbleMenu()
+        val lpAnchor = bubbleLp ?: return
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(5), dp(6), dp(5))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(30, 33, 42))
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), Color.rgb(90, 104, 150))
+            }
+        }
+
+        fun menuBtn(label: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            isFocusable = false
+            setPadding(dp(7), dp(4), dp(7), dp(4))
+            setOnClickListener { onClick() }
+        }
+
+        val openBtn = menuBtn("打开") {
+            removeBubbleMenu()
+            onBubbleTapped()
+        }
+        val exitBtn = menuBtn("退出屏幕助手") {
+            removeBubbleMenu()
+            exitScreenAssistantCompletely("bubble_menu")
+        }
+        val vocabBtn = menuBtn("生词本") {
+            removeBubbleMenu()
+            openVocabBookActivity()
+        }
+        box.addView(openBtn)
+        box.addView(exitBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
+        box.addView(vocabBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(4) })
+
+        val (screenW, screenH) = displaySizePx()
+        val estimatedW = dp(235)
+        val menuX = (lpAnchor.x + bubbleSizePx() - estimatedW).coerceIn(dp(8), (screenW - estimatedW - dp(8)).coerceAtLeast(dp(8)))
+        val belowY = lpAnchor.y + bubbleSizePx() + dp(6)
+        val menuY = if (belowY + dp(50) < screenH) belowY else (lpAnchor.y - dp(52)).coerceAtLeast(bubbleMinTop())
+
+        val menuLp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            android.graphics.PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = menuX
+            y = menuY
+        }
+        runCatching {
+            windowManager.addView(box, menuLp)
+            bubbleMenuView = box
+            box.post {
+                if (bubbleMenuView === box) {
+                    val w = box.width
+                    if (w > 0) {
+                        menuLp.x = (lpAnchor.x + bubbleSizePx() - w).coerceIn(dp(8), (screenW - w - dp(8)).coerceAtLeast(dp(8)))
+                        runCatching { windowManager.updateViewLayout(box, menuLp) }
+                    }
+                }
+            }
+            bubbleMenuButtonRefs.clear()
+            bubbleMenuButtonRefs.add("menu_open" to openBtn)
+            bubbleMenuButtonRefs.add("menu_exit" to exitBtn)
+            bubbleMenuButtonRefs.add("menu_vocab" to vocabBtn)
+            val hideR = Runnable { removeBubbleMenu() }
+            bubbleMenuHideRunnable = hideR
+            mainHandler.postDelayed(hideR, 8_000L)
+        }
+    }
+
+    private fun shutdownAssistantViews(reason: String) {
+        webFetchJob?.cancel()
+        webFetchJob = null
+        vocabAiJob?.cancel()
+        vocabAiJob = null
+        inFlightJob?.cancel()
+        inFlightJob = null
+        screenTurnSeq++
+        captureSeq++
+        if (panelView != null) {
+            exitPromptEditing(hideKeyboard = true, reason = reason)
+        }
+        panelLp?.let { lp ->
+            lp.flags = ScreenAssistWindowPolicy.idleFlags(panelBaseFlags)
+            panelView?.let { v -> runCatching { windowManager.updateViewLayout(v, lp) } }
+        }
+        promptSession = PromptSessionReducer.closed(promptSession)
+        FloatingImeState.setScreenAssistSession(false, false)
+        activeChatSession = null
+        lastAnswerTruncated = false
+        pendingSnapshotRefresh = false
+        lastFetchedWeb = null
+        webPanelOpen = false
+        removePanelView()
+        removeBubbleView()
+        clearCachedData()
+        writeDiag("assistant_exited", reason, 0, 0, null, 0L, ScreenSendKind.TEXT_ONLY_USER)
+    }
+
+    fun exitScreenAssistantCompletely(reason: String = "user_exit") {
+        AppPrefs.defaultInstance().screenAssist.enabled.setValue(false)
+        shutdownAssistantViews(reason)
+        updateBubbleVisibility()
+        Toast.makeText(
+            this,
+            "已退出屏幕助手：悬浮球与面板已移除，系统无障碍权限保留，服务保持休眠（0截屏0读取0网络）",
+            Toast.LENGTH_LONG,
+        ).show()
     }
 
     private fun cancelPromptHideCheck() {
@@ -610,6 +796,22 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         contextPreviewBox = null
         contextPreviewExpanded = false
         currentContextDecision = null
+        exitAssistBtn = null
+        translateToolBtn = null
+        translateTargetBtn = null
+        readWebToolBtn = null
+        vocabAddBtn = null
+        vocabOpenBtn = null
+        toolChipScroll = null
+        webBox = null
+        webUrlEdit = null
+        webFetchBtn = null
+        webPreviewView = null
+        webSummaryBtn = null
+        webExplainBtn = null
+        webTranslateBtn = null
+        webAskBtn = null
+        webPanelOpen = false
     }
 
     private fun clearCachedData() {
@@ -622,13 +824,15 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun closePanel(discard: Boolean, reason: String) {
-        val token = questionEdit?.windowToken ?: panelView?.windowToken
+        val token = questionEdit?.windowToken ?: webUrlEdit?.windowToken ?: panelView?.windowToken
         if (promptSession.editing && token != null) {
             runCatching { inputMethodManager.hideSoftInputFromWindow(token, 0) }
         }
         captureSeq++
         inFlightJob?.cancel()
         inFlightJob = null
+        webFetchJob?.cancel()
+        webFetchJob = null
         promptSession = PromptSessionReducer.closed(promptSession)
         FloatingImeState.setScreenAssistSession(false, false)
         screenTurnSeq++
@@ -769,6 +973,10 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun captureScreenForPanel(forceNewCapture: Boolean) {
+        if (!ScreenAssistLifecyclePolicy.allowsCaptureReadOrNetwork(AppPrefs.defaultInstance().screenAssist.enabled.getValue(), true)) {
+            if (panelView != null) closePanel(discard = true, reason = "disabled_no_read")
+            return
+        }
         if (panelMode == ScreenPanelMode.ASK_HISTORY) return
         val now = SystemClock.elapsedRealtime()
         val snap = readActiveAppWindow()
@@ -1021,6 +1229,24 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         tabsBox.addView(tabTextView, LinearLayout.LayoutParams(dp(52), dp(28)))
         tabsBox.addView(tabHistoryView, LinearLayout.LayoutParams(dp(54), dp(28)))
         header.addView(tabsBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val exitB = TextView(this).apply {
+            text = "退出屏幕助手"
+            contentDescription = "screen_assist_exit_assistant"
+            textSize = 11f
+            gravity = Gravity.CENTER
+            isFocusable = false
+            isClickable = true
+            setTextColor(Color.rgb(255, 168, 158))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(66, 40, 44))
+                cornerRadius = dp(7).toFloat()
+            }
+            setPadding(dp(5), 0, dp(5), 0)
+            setOnClickListener { exitScreenAssistantCompletely("panel_button") }
+        }
+        exitAssistBtn = exitB
+        header.addView(exitB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)).apply { marginStart = dp(5) })
         root.addView(header)
 
         val st = TextView(this).apply {
@@ -1074,6 +1300,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             setOnClickListener { if (!promptSession.editing) enterPromptEditing(showKeyboard = true) }
         }
         questionEdit = qe
+        buildWebBoxInto(chatBox)
         chatBox.addView(qe, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
         val chip = TextView(this).apply {
@@ -1209,6 +1436,31 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         followRow.addView(snapB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         chatBox.addView(followRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
 
+        val toolsInner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val trBtn = mkSmallChip("翻译", "screen_assist_translate_tool") { startTranslateToolTurn() }
+        val tgBtn = mkSmallChip(AiTranslatePolicy.chipLabel(AppPrefs.defaultInstance().kimi.translateTarget.getValue()), "screen_assist_translate_target") { cycleTranslateTarget() }
+        val webBtn = mkSmallChip("读网页", "screen_assist_read_web") { toggleWebPanel() }
+        val vaBtn = mkSmallChip("加入生词本", "screen_assist_vocab_add") { addScreenSelectionToVocab() }
+        val voBtn = mkSmallChip("生词本", "screen_assist_vocab_open") { openVocabBookActivity() }
+        translateToolBtn = trBtn
+        translateTargetBtn = tgBtn
+        readWebToolBtn = webBtn
+        vocabAddBtn = vaBtn
+        vocabOpenBtn = voBtn
+        for (chip in listOf(trBtn, tgBtn, webBtn, vaBtn, voBtn)) {
+            toolsInner.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) })
+        }
+        val toolScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFocusable = false
+        }
+        toolScroll.addView(toolsInner)
+        toolChipScroll = toolScroll
+        chatBox.addView(toolScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) })
+
         val rv = TextView(this).apply {
             textSize = 13f
             setTextColor(Color.rgb(238, 240, 245))
@@ -1270,6 +1522,367 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                 mainHandler.postDelayed(Runnable { if (panelView != null) updatePanelPositionForKeyboard() }, 500L)
                 mainHandler.postDelayed(Runnable { if (panelView != null) updatePanelPositionForKeyboard() }, 1200L)
             }
+        }
+    }
+
+    private fun buildWebBoxInto(parent: LinearLayout) {
+        val wb = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = View.GONE
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(34, 38, 48))
+                cornerRadius = dp(8).toFloat()
+            }
+        }
+
+        fun chip(label: String, desc: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            text = label
+            contentDescription = desc
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setTextColor(Color.rgb(196, 208, 245))
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            isFocusable = false
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(48, 54, 72))
+                cornerRadius = dp(7).toFloat()
+            }
+            setOnClickListener { onClick() }
+        }
+
+        val urlE = EditText(this).apply {
+            hint = "输入 http(s) 网页链接，如 https://example.com"
+            contentDescription = "screen_assist_web_url"
+            textSize = 12f
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = ScreenAssistWindowPolicy.promptImeOptions()
+            setTextColor(Color.rgb(20, 24, 33))
+            setHintTextColor(Color.rgb(90, 98, 112))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(244, 246, 250))
+                cornerRadius = dp(7).toFloat()
+            }
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            setOnTouchListener { _, ev ->
+                if (ev.actionMasked == MotionEvent.ACTION_DOWN) focusWebUrlInput()
+                false
+            }
+        }
+        webUrlEdit = urlE
+        wb.addView(urlE, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val bar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val fetchB = chip("读取预览", "screen_assist_web_fetch") { startWebFetch() }
+        val closeB = chip("收起网页栏", "screen_assist_web_close_box") { closeWebPanel() }
+        webFetchBtn = fetchB
+        bar.addView(fetchB, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(8) })
+        bar.addView(closeB)
+        wb.addView(bar, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) })
+
+        val pv = TextView(this).apply {
+            contentDescription = "screen_assist_web_preview"
+            textSize = 12f
+            maxLines = 8
+            setTextColor(Color.rgb(214, 220, 232))
+            text = "静态读取公开网页标题与正文（限 1.5MB / 3 次跳转 / 超时保护，校验 robots 与私网 SSRF，不绕过登录、付费墙或验证码）。"
+        }
+        webPreviewView = pv
+        wb.addView(pv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) })
+
+        val actRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val sumB = chip("总结", "screen_assist_web_summary") { startWebActionTurn(WebActionPolicy.WebTask.SUMMARY) }
+        val expB = chip("解释", "screen_assist_web_explain") { startWebActionTurn(WebActionPolicy.WebTask.EXPLAIN) }
+        val trB = chip("翻译", "screen_assist_web_translate") { startWebActionTurn(WebActionPolicy.WebTask.TRANSLATE) }
+        val askB = chip("提问", "screen_assist_web_ask") { startWebActionTurn(WebActionPolicy.WebTask.ASK) }
+        webSummaryBtn = sumB
+        webExplainBtn = expB
+        webTranslateBtn = trB
+        webAskBtn = askB
+        for (b in listOf(sumB, expB, trB, askB)) {
+            actRow.addView(b, LinearLayout.LayoutParams(0, dp(32), 1f).apply { rightMargin = dp(5) })
+        }
+        wb.addView(actRow, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+
+        webBox = wb
+        parent.addView(wb, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+    }
+
+    private fun focusWebUrlInput() {
+        webPanelOpen = true
+        mainHandler.post { enterPromptEditing(showKeyboard = true) }
+    }
+
+    private fun toggleWebPanel() {
+        if (webPanelOpen) {
+            closeWebPanel()
+            return
+        }
+        webPanelOpen = true
+        webBox?.visibility = View.VISIBLE
+        updatePanelPositionForKeyboard()
+        mainHandler.post { enterPromptEditing(showKeyboard = true) }
+    }
+
+    private fun closeWebPanel() {
+        webPanelOpen = false
+        webBox?.visibility = View.GONE
+        updatePanelPositionForKeyboard()
+    }
+
+    fun debugSetWebUrl(text: String) {
+        webUrlEdit?.let { e ->
+            e.setText(text)
+            e.setSelection(e.text.length)
+        }
+    }
+
+    private fun cycleTranslateTarget() {
+        val prefs = AppPrefs.defaultInstance().kimi
+        val next = AiTranslatePolicy.nextTargetSetting(prefs.translateTarget.getValue())
+        prefs.translateTarget.setValue(next)
+        translateTargetBtn?.text = AiTranslatePolicy.chipLabel(next)
+        statusView?.text = "翻译默认目标语言已切为「${AiTranslatePolicy.settingLabel(next)}」（已保存）"
+        statusView?.setTextColor(Color.rgb(186, 193, 205))
+    }
+
+    private fun startTranslateToolTurn() {
+        val liveSnap = readActiveAppWindow()
+        val rawPrompt = questionEdit?.text?.toString()?.trim().orEmpty()
+        val defaultP = ScreenSendPlanner.sanitizeDefaultPrompt(AppPrefs.defaultInstance().screenAssist.defaultPrompt.getValue())
+        val typedPrompt = if (rawPrompt.isNotBlank() && rawPrompt != defaultP) rawPrompt else ""
+        val decision = if (panelMode == ScreenPanelMode.ASK_TEXT) {
+            ScreenTextContextPolicy.buildDecision(liveSnap.selectedText, liveSnap.focusedTexts, liveSnap.summary.ifBlank { cachedSummary }, "翻译")
+        } else {
+            null
+        }
+        val sourceText = when {
+            panelMode == ScreenPanelMode.ASK_TEXT && decision != null && decision.contextText.isNotBlank() -> decision.contextText
+            cachedSelectedText.isNotBlank() -> cachedSelectedText
+            cachedSummary.isNotBlank() -> cachedSummary
+            typedPrompt.isNotBlank() -> typedPrompt
+            else -> ""
+        }.take(AiTranslatePolicy.MAX_SOURCE_CHARS).trim()
+
+        if (sourceText.isBlank()) {
+            statusView?.text = "没有可翻译的文本内容，请先在页面选中文字或在提示词输入待翻译文本"
+            statusView?.setTextColor(Color.rgb(255, 195, 100))
+            return
+        }
+        val setting = AppPrefs.defaultInstance().kimi.translateTarget.getValue()
+        val targetLabel = AiTranslatePolicy.targetLanguageName(setting, sourceText)
+        activeChatSession = null
+        lastAnswerTruncated = false
+        executeScreenSessionTurn(
+            question = sourceText.take(500),
+            forcedKind = AiTurnKind.NEW_TOPIC,
+            forceTextFromScreen = false,
+            customModelUserText = AiTranslatePolicy.modelUserText(sourceText),
+            customStoreUserText = AiTranslatePolicy.storeUserText(sourceText, targetLabel),
+            customSource = AiSessionSource.TRANSLATE,
+            customSystemPrompt = AiTranslatePolicy.systemPromptForTarget(targetLabel),
+        )
+    }
+
+    private fun startWebFetch() {
+        if (webFetchJob?.isActive == true) return
+        val rawUrl = webUrlEdit?.text?.toString()?.trim().orEmpty()
+        if (rawUrl.isBlank()) {
+            statusView?.text = "请先输入 http(s) 网页链接"
+            return
+        }
+        val syntax = com.osfans.trime.screenassist.web.WebUrlSafety.validateUrlSyntax(rawUrl)
+        if (!syntax.allowed) {
+            lastFetchedWeb = null
+            lastWebFetchErrorCode = syntax.code
+            webPreviewView?.text = "链接不安全或格式不支持（${syntax.code}）：${syntax.message}"
+            statusView?.text = syntax.message
+            writeDiag("web_fetch_error", syntax.code, 0, 0, null, 0L, ScreenSendKind.TEXT_ONLY_USER)
+            return
+        }
+        exitPromptEditing(hideKeyboard = true, reason = "web_fetch_start")
+        webFetchBtn?.isEnabled = false
+        lastWebFetchErrorCode = ""
+        statusView?.text = "正在本地读取网页预览（限跳转3次/1.5MB，不绕过登录或验证）…"
+        statusView?.setTextColor(Color.rgb(255, 220, 130))
+        writeDiag("web_fetching", "in_flight", rawUrl.length, 0, null, 0L, ScreenSendKind.TEXT_ONLY_USER)
+        webFetchJob = serviceScope.launch {
+            val result = withContext(Dispatchers.IO) { webFetcher.fetch(rawUrl, checkRobots = true) }
+            if (panelView == null) return@launch
+            webFetchBtn?.isEnabled = true
+            webFetchJob = null
+            when (result) {
+                is WebPageFetcher.FetchResult.Success -> {
+                    val page = result.page
+                    lastFetchedWeb = page
+                    lastWebSourceUrl = page.finalUrl
+                    val budgetNote = if (page.truncated) "（已按正文字数预算截断）" else ""
+                    webPreviewView?.text = "标题：${page.title}\n正文字符数：${page.text.length} 字（页面提取共 ${page.totalTextChars} 字）$budgetNote\n预览：\n${page.previewText}"
+                    statusView?.text = "网页本地预览就绪（正文 ${page.text.length} 字）· 请点下方「总结/解释/翻译/提问」"
+                    statusView?.setTextColor(Color.rgb(123, 227, 168))
+                    writeDiag("web_preview_ready", "ok", page.text.length, 0, page.httpStatus, 0L, ScreenSendKind.TEXT_ONLY_USER)
+                }
+
+                is WebPageFetcher.FetchResult.Failure -> {
+                    lastFetchedWeb = null
+                    lastWebFetchErrorCode = result.code
+                    webPreviewView?.text = "未能读取网页（${result.code}）：${result.message}"
+                    statusView?.text = result.message.take(80)
+                    statusView?.setTextColor(Color.rgb(255, 145, 135))
+                    writeDiag("web_fetch_error", result.code, rawUrl.length, 0, result.httpStatus, 0L, ScreenSendKind.TEXT_ONLY_USER)
+                }
+            }
+        }
+    }
+
+    private fun startWebActionTurn(task: WebActionPolicy.WebTask) {
+        val page = lastFetchedWeb
+        if (page == null) {
+            statusView?.text = "请先输入链接并点「读取预览」成功后再选动作"
+            statusView?.setTextColor(Color.rgb(255, 195, 100))
+            return
+        }
+        val rawQ = questionEdit?.text?.toString()?.trim().orEmpty()
+        val defaultP = ScreenSendPlanner.sanitizeDefaultPrompt(AppPrefs.defaultInstance().screenAssist.defaultPrompt.getValue())
+        val userQ = if (rawQ == defaultP) "" else rawQ
+        if (task == WebActionPolicy.WebTask.ASK && userQ.isBlank()) {
+            statusView?.text = "请先在下方提示词输入想问网页的问题，再点「提问」"
+            statusView?.setTextColor(Color.rgb(255, 195, 100))
+            return
+        }
+        val setting = AppPrefs.defaultInstance().kimi.translateTarget.getValue()
+        val targetLabel = AiTranslatePolicy.targetLanguageName(setting, page.text.take(2_000))
+        val spec = WebActionPolicy.buildTurn(task, page.title, page.finalUrl, page.text, userQ, targetLabel)
+
+        webPanelOpen = false
+        webBox?.visibility = View.GONE
+        panelMode = ScreenPanelMode.ASK_TEXT
+        updateTabStyles()
+        updateChatHistoryVisibility()
+        activeChatSession = null
+        lastAnswerTruncated = false
+        executeScreenSessionTurn(
+            question = userQ.ifBlank { task.label },
+            forcedKind = AiTurnKind.NEW_TOPIC,
+            forceTextFromScreen = false,
+            customModelUserText = spec.modelUserText,
+            customStoreUserText = spec.storeUserText,
+            customSource = AiSessionSource.WEB_PAGE,
+            customSystemPrompt = spec.systemPrompt,
+        )
+    }
+
+    private fun addScreenSelectionToVocab() {
+        val now = SystemClock.elapsedRealtime()
+        val liveSnap = readActiveAppWindow()
+        val gateCtx = buildGateContext(
+            pkg = liveSnap.pkg.ifBlank { cachedPkg },
+            inputType = liveSnap.inputType,
+            focusedPwd = liveSnap.focusedPassword,
+            secureFlag = cachedHasSecureFlag,
+            screenshotErr = null,
+        )
+        val gate = ScreenSafetyGate.decide(gateCtx.copy(screenshotErrorCode = null), nowMs = now, lastCaptureAtMs = 0L, cooldownUntilMs = cooldownUntilMs, minIntervalMs = 1_000L)
+        if (!gate.allowed) {
+            statusView?.text = "生词未保存（隐私闸拦截）：${gate.message}"
+            statusView?.setTextColor(Color.rgb(255, 145, 135))
+            writeDiag("vocab_add_blocked", gate.code, 0, 0, null, 0L, ScreenSendKind.TEXT_ONLY_USER)
+            return
+        }
+        val term = VocabBookPolicy.normalizeTerm(liveSnap.selectedText.ifBlank { cachedSelectedText })
+        if (!VocabBookPolicy.isWordOrPhrase(term)) {
+            statusView?.text = "请先在页面选中一个单词或短语（不超过80字且非长句）再加入生词本"
+            statusView?.setTextColor(Color.rgb(255, 195, 100))
+            return
+        }
+        val contextText = liveSnap.focusedTexts.joinToString(" ").ifBlank { liveSnap.summary.ifBlank { cachedSummary } }.ifBlank { term }.take(VocabBookPolicy.MAX_CONTEXT_CHARS)
+        val prefillMeaning = if (activeChatSession?.source == AiSessionSource.TRANSLATE && lastResultText.isNotBlank()) {
+            lastResultText.take(VocabBookPolicy.MAX_MEANING_CHARS)
+        } else {
+            ""
+        }
+        val isWebSession = activeChatSession?.source == AiSessionSource.WEB_PAGE
+        val nowMs = System.currentTimeMillis()
+        val entry = VocabEntry(
+            id = VocabBookPolicy.newId(),
+            term = term,
+            context = contextText,
+            meaning = prefillMeaning,
+            sourceUrl = if (isWebSession) lastWebSourceUrl else "",
+            pageTitle = if (isWebSession) lastFetchedWeb?.title.orEmpty() else "",
+            createdAtMs = nowMs,
+            updatedAtMs = nowMs,
+            sourcePackage = liveSnap.pkg.ifBlank { cachedPkg },
+        )
+        serviceScope.launch {
+            val saved = withContext(Dispatchers.IO) { vocabRepo.upsert(entry) }
+            val count = withContext(Dispatchers.IO) { vocabRepo.list().size }
+            statusView?.text = if (prefillMeaning.isNotBlank()) {
+                "已加入本地生词本「${saved.term}」（带入本地译文释义，共 $count 条）"
+            } else {
+                "已加入本地生词本「${saved.term}」（共 $count 条，仅存本地）"
+            }
+            statusView?.setTextColor(Color.rgb(123, 227, 168))
+            if (prefillMeaning.isBlank() && AppPrefs.defaultInstance().kimi.vocabAutoMeaning.getValue()) {
+                requestServiceVocabAiMeaning(saved)
+            }
+        }
+    }
+
+    private fun requestServiceVocabAiMeaning(e: VocabEntry) {
+        val prefs = AppPrefs.defaultInstance()
+        val gate = ScreenSafetyGate.decide(
+            ScreenSafetyGate.ContextSnapshot(
+                enabled = true,
+                accessibilityGranted = true,
+                packageName = e.sourcePackage.ifBlank { packageName },
+                extraBlacklist = prefs.screenAssist.blacklistExtra.getValue(),
+            ),
+            nowMs = SystemClock.elapsedRealtime(),
+        )
+        if (!gate.allowed) return
+        val providerId = AiProviderId.fromWire(prefs.kimi.chatProvider.getValue())
+        val ep = ProviderEndpointResolver.resolve(this, providerId, vision = false)
+        if (ep.apiKey.isNullOrBlank()) return
+        vocabAiJob?.cancel()
+        vocabAiJob = serviceScope.launch {
+            val result = sessionRunner.runTurn(
+                RunTurnParams(
+                    sessionId = "vocab-sa-" + e.id,
+                    source = AiSessionSource.KEYBOARD_ASK,
+                    existingSession = null,
+                    userText = AiTranslatePolicy.vocabAiMeaningPrompt(e.term, e.context),
+                    storeUserText = e.term,
+                    kind = AiTurnKind.NEW_TOPIC,
+                    provider = providerId,
+                    endpoint = RunnerEndpoint(ep.baseUrl, ep.apiKey, ep.model),
+                    baseSystemPrompt = "你是简明词典助手，只给单词或短语的准确释义与语境含义，不输出无关内容。",
+                    length = AiAnswerLength.BRIEF,
+                    deepMode = false,
+                    allowNetwork = true,
+                    allowPersist = false,
+                ),
+            )
+            if (result is AiSessionResult.Ok) {
+                withContext(Dispatchers.IO) { vocabRepo.updateMeaning(e.id, result.answerText) }
+                if (panelView != null) statusView?.text = "已补充生词「${e.term}」的 AI 释义（仅存生词本，未写问历史）"
+            }
+        }
+    }
+
+    private fun openVocabBookActivity() {
+        runCatching {
+            startActivity(
+                Intent(this, com.osfans.trime.ui.vocab.VocabBookActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
         }
     }
 
@@ -1433,10 +2046,15 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun keyboardTargetEdit(): EditText? = when {
+        webPanelOpen && webUrlEdit != null -> webUrlEdit
+        panelMode == ScreenPanelMode.ASK_HISTORY -> historySearchEdit ?: questionEdit
+        else -> questionEdit
+    }
+
     private fun enterPromptEditing(showKeyboard: Boolean) {
         val view = panelView ?: return
-        val targetEdit = if (panelMode == ScreenPanelMode.ASK_HISTORY) historySearchEdit else questionEdit
-        targetEdit ?: return
+        val targetEdit = keyboardTargetEdit() ?: return
         val lp = panelLp ?: (view.layoutParams as? WindowManager.LayoutParams) ?: return
         promptSession = PromptSessionReducer.promptTapped(promptSession)
         val seq = promptSession.seq
@@ -1491,6 +2109,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         }
         questionEdit?.clearFocus()
         historySearchEdit?.clearFocus()
+        webUrlEdit?.clearFocus()
         promptSession = PromptSessionReducer.keyboardHidden(promptSession)
         val lp = panelLp ?: (view.layoutParams as? WindowManager.LayoutParams)
         if (lp != null) {
@@ -1651,6 +2270,23 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             .put("historyClearText", historyClearBtn?.text?.toString() ?: "")
             .put("contextPreviewBoxShown", contextPreviewBox?.isShown == true)
             .put("pendingSnapshotRefresh", pendingSnapshotRefresh)
+            .put("assistantEnabledPref", AppPrefs.defaultInstance().screenAssist.enabled.getValue())
+            .put("bubbleMenuShown", bubbleMenuView != null)
+            .put(
+                "bubbleMenuControls",
+                org.json.JSONArray().apply {
+                    for ((name, v) in bubbleMenuButtonRefs) {
+                        if (v.isShown && v.width > 0) put(panelBtnObj(name, v))
+                    }
+                },
+            )
+            .put("webPanelOpen", webBox?.visibility == View.VISIBLE)
+            .put("webPreviewText", webPreviewView?.text?.toString() ?: "")
+            .put("webUrlText", webUrlEdit?.text?.toString() ?: "")
+            .put("webFetchErrorCode", lastWebFetchErrorCode)
+            .put("hasFetchedWebPage", lastFetchedWeb != null)
+            .put("lastFetchedWebTextLength", lastFetchedWeb?.text?.length ?: 0)
+            .put("webFetchInFlight", webFetchJob?.isActive == true)
             .put("resultVisible", resultView?.visibility == View.VISIBLE)
             .put(
                 "controls",
@@ -1667,6 +2303,18 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                     put(panelBtnObj("history_clear", historyClearBtn))
                     put(panelBtnObj("context_preview", contextPreviewView))
                     put(panelBtnObj("history_search", historySearchEdit))
+                    put(panelBtnObj("exit_assist", exitAssistBtn))
+                    put(panelBtnObj("translate", translateToolBtn))
+                    put(panelBtnObj("translate_target", translateTargetBtn))
+                    put(panelBtnObj("read_web", readWebToolBtn))
+                    put(panelBtnObj("vocab_add", vocabAddBtn))
+                    put(panelBtnObj("vocab_open", vocabOpenBtn))
+                    put(panelBtnObj("web_url", webUrlEdit))
+                    put(panelBtnObj("web_fetch", webFetchBtn))
+                    put(panelBtnObj("web_summary", webSummaryBtn))
+                    put(panelBtnObj("web_explain", webExplainBtn))
+                    put(panelBtnObj("web_translate", webTranslateBtn))
+                    put(panelBtnObj("web_ask", webAskBtn))
                 },
             )
             .toString()
@@ -1715,6 +2363,8 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
 
     private fun switchMode(newMode: ScreenPanelMode) {
         if (panelMode == newMode) return
+        webPanelOpen = false
+        webBox?.visibility = View.GONE
         panelMode = newMode
         forceTextFromScreenFlag = false
         inFlightJob?.cancel()
@@ -1892,9 +2542,14 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         question: String,
         forcedKind: AiTurnKind?,
         forceTextFromScreen: Boolean,
+        customModelUserText: String? = null,
+        customStoreUserText: String? = null,
+        customSource: AiSessionSource? = null,
+        customSystemPrompt: String? = null,
     ) {
         if (inFlightJob?.isActive == true) return
         if (panelMode == ScreenPanelMode.ASK_HISTORY) return
+        val isToolCustomTurn = customModelUserText != null
 
         val liveSnap = readActiveAppWindow()
         val hasImage = hasCachedImage()
@@ -1920,7 +2575,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             baseSession != null && !forceTextFromScreen -> AiTurnKind.FOLLOW_UP
             else -> AiTurnKind.NEW_TOPIC
         }
-        val isTextOnlyTurn = kind in setOf(AiTurnKind.FOLLOW_UP, AiTurnKind.EXPAND, AiTurnKind.CONTINUE_TRUNCATED) ||
+        val isTextOnlyTurn = isToolCustomTurn || kind in setOf(AiTurnKind.FOLLOW_UP, AiTurnKind.EXPAND, AiTurnKind.CONTINUE_TRUNCATED) ||
             (kind == AiTurnKind.NEW_TOPIC && (panelMode == ScreenPanelMode.ASK_TEXT || forceTextFromScreen))
 
         val plan = ScreenSendPlanner.plan(
@@ -1957,17 +2612,21 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             planKind = plan.kind
         }
 
-        if (kind == AiTurnKind.NEW_TOPIC && question.trim().isBlank()) {
+        if (kind == AiTurnKind.NEW_TOPIC && question.trim().isBlank() && !isToolCustomTurn) {
             statusView?.text = "请先输入问题内容"
             return
         }
 
         val prefs = AppPrefs.defaultInstance().screenAssist
-        val providerId = baseSession?.let { AiProviderId.fromWire(it.provider) } ?: AiProviderId.fromWire(prefs.provider.getValue())
-        val planAttachImage = when (kind) {
-            AiTurnKind.NEW_TOPIC -> !isTextOnlyTurn && plan.attachImage && hasImage
-            AiTurnKind.UPDATE_SNAPSHOT -> plan.attachImage && hasImage
-            else -> false
+        val providerId = if (isToolCustomTurn) AiProviderId.fromWire(prefs.provider.getValue()) else baseSession?.let { AiProviderId.fromWire(it.provider) } ?: AiProviderId.fromWire(prefs.provider.getValue())
+        val planAttachImage = if (isToolCustomTurn) {
+            false
+        } else {
+            when (kind) {
+                AiTurnKind.NEW_TOPIC -> !isTextOnlyTurn && plan.attachImage && hasImage
+                AiTurnKind.UPDATE_SNAPSHOT -> plan.attachImage && hasImage
+                else -> false
+            }
         }
         val ep = ProviderEndpointResolver.resolve(this, providerId, vision = planAttachImage)
         val apiKey = ep.apiKey
@@ -1979,37 +2638,45 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         }
 
         val q = question.trim().ifBlank { ScreenSendPlanner.DEFAULT_PROMPT }.take(500)
-        val source = baseSession?.source ?: (if (planAttachImage) AiSessionSource.SCREEN_IMAGE else AiSessionSource.SCREEN_TEXT)
+        val source = customSource ?: baseSession?.source ?: (if (planAttachImage) AiSessionSource.SCREEN_IMAGE else AiSessionSource.SCREEN_TEXT)
         val attachImg: AiImagePart? = if (planAttachImage && cachedJpegBytes != null) {
             AiImagePart("image/jpeg", Base64.encodeToString(cachedJpegBytes, Base64.NO_WRAP))
         } else {
             null
         }
-        val hasSummaryContext = source == AiSessionSource.SCREEN_IMAGE || plan.includeSummaryInPrompt || kind == AiTurnKind.UPDATE_SNAPSHOT
-        val initialTextDecision = if (kind == AiTurnKind.NEW_TOPIC && panelMode == ScreenPanelMode.ASK_TEXT) {
+        val hasSummaryContext = !isToolCustomTurn && (source == AiSessionSource.SCREEN_IMAGE || plan.includeSummaryInPrompt || kind == AiTurnKind.UPDATE_SNAPSHOT)
+        val initialTextDecision = if (kind == AiTurnKind.NEW_TOPIC && panelMode == ScreenPanelMode.ASK_TEXT && !isToolCustomTurn) {
             val summaryForDecision = liveSnap.summary.ifBlank { cachedSummary }
             ScreenTextContextPolicy.buildDecision(liveSnap.selectedText, liveSnap.focusedTexts, summaryForDecision, q)
         } else {
             null
         }
-        val modelUserText = when (kind) {
-            AiTurnKind.FOLLOW_UP -> q
+        val modelUserText = if (isToolCustomTurn) {
+            customModelUserText.orEmpty().take(16_000)
+        } else {
+            when (kind) {
+                AiTurnKind.FOLLOW_UP -> q
 
-            AiTurnKind.EXPAND, AiTurnKind.CONTINUE_TRUNCATED -> q
+                AiTurnKind.EXPAND, AiTurnKind.CONTINUE_TRUNCATED -> q
 
-            else -> when {
-                initialTextDecision != null && initialTextDecision.source != TextContextSource.MANUAL_ONLY -> ScreenTextContextPolicy.modelPromptFor(initialTextDecision, q)
-                hasSummaryContext -> ScreenPromptBuilder.buildUserPayload(cachedSummary, q)
-                else -> ScreenSendPlanner.userPromptFor(ScreenSendKind.TEXT_ONLY_USER, "", q)
+                else -> when {
+                    initialTextDecision != null && initialTextDecision.source != TextContextSource.MANUAL_ONLY -> ScreenTextContextPolicy.modelPromptFor(initialTextDecision, q)
+                    hasSummaryContext -> ScreenPromptBuilder.buildUserPayload(cachedSummary, q)
+                    else -> ScreenSendPlanner.userPromptFor(ScreenSendKind.TEXT_ONLY_USER, "", q)
+                }
             }
         }
-        val storeUserText = when (kind) {
-            AiTurnKind.FOLLOW_UP -> q
+        val storeUserText = if (isToolCustomTurn) {
+            customStoreUserText.orEmpty().ifBlank { q }
+        } else {
+            when (kind) {
+                AiTurnKind.FOLLOW_UP -> q
 
-            else -> when {
-                initialTextDecision != null -> modelUserText
-                hasSummaryContext -> ScreenPromptBuilder.buildUserPayload(cachedSummary, q)
-                else -> q
+                else -> when {
+                    initialTextDecision != null -> modelUserText
+                    hasSummaryContext -> ScreenPromptBuilder.buildUserPayload(cachedSummary, q)
+                    else -> q
+                }
             }
         }
         val basePromptKind = if (hasSummaryContext || source == AiSessionSource.SCREEN_IMAGE || modelUserText.contains(ScreenPromptBuilder.START_MARK)) {
@@ -2025,7 +2692,8 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         } else {
             baseSession.sessionId
         }
-        val length = AiAnswerLength.fromWire(AppPrefs.defaultInstance().kimi.answerLength.getValue())
+        val lengthPref = AiAnswerLength.fromWire(AppPrefs.defaultInstance().kimi.answerLength.getValue())
+        val length = if (isToolCustomTurn && lengthPref == AiAnswerLength.BRIEF) AiAnswerLength.STANDARD else lengthPref
         val deep = AppPrefs.defaultInstance().kimi.deepMode.getValue()
 
         lastNetworkSendAtMs = now
@@ -2053,7 +2721,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                         kind = kind,
                         provider = providerId,
                         endpoint = RunnerEndpoint(ep.baseUrl, apiKey, ep.model),
-                        baseSystemPrompt = ScreenSendPlanner.systemPromptFor(basePromptKind),
+                        baseSystemPrompt = customSystemPrompt ?: ScreenSendPlanner.systemPromptFor(basePromptKind),
                         length = length,
                         deepMode = deep,
                         image = attachImg,

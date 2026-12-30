@@ -1465,6 +1465,52 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         floatingMainHandler.post { inputView?.debugStartAiCard(option) }
     }
 
+    fun isScreenAssistAccessibilityGranted(): Boolean = com.osfans.trime.screenassist.ScreenAssistLifecyclePolicy.isAccessibilityGrantedBySettings(
+        android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES),
+        android.provider.Settings.Secure.getString(contentResolver, android.provider.Settings.Secure.ACCESSIBILITY_ENABLED),
+        packageName,
+        com.osfans.trime.screenassist.ScreenAssistAccessibilityService::class.java.name,
+    )
+
+    fun toggleScreenAssistFromToolbar() {
+        val prefs = com.osfans.trime.data.prefs.AppPrefs.defaultInstance().screenAssist
+        if (!isScreenAssistAccessibilityGranted()) {
+            Toast.makeText(this, "无障碍尚未授权，请先在系统设置中开启屏幕助手服务（不会自动修改权限）", Toast.LENGTH_LONG).show()
+            runCatching {
+                startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }
+            return
+        }
+        if (prefs.enabled.getValue()) {
+            val svc = com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance
+            if (svc != null) {
+                svc.exitScreenAssistantCompletely("toolbar_toggle")
+            } else {
+                prefs.enabled.setValue(false)
+                Toast.makeText(this, "已退出屏幕助手（系统无障碍权限保持不变）", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            prefs.enabled.setValue(true)
+            Toast.makeText(this, "已启用屏幕助手悬浮球（无障碍已授权，无需进主设置）", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openToolbarTranslateCard() {
+        floatingMainHandler.post { inputView?.startToolbarTranslateCard() }
+    }
+
+    fun openVocabBookFromToolbar() {
+        runCatching {
+            startActivity(
+                android.content.Intent(this, com.osfans.trime.ui.vocab.VocabBookActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
     fun collapseFloatingKeyboard() {
         FloatingImeState.updateKeyboardGeometry(false, floatingModeActive, null)
         requestHideSelf(0)

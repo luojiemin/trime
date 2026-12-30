@@ -139,6 +139,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
             android:finishOnTaskLaunch="true"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <activity
+            android:name=".ui.vocab.VocabBookActivity"
+            android:exported="false"
+            android:label="本地生词本"
+            android:windowSoftInputMode="adjustResize" />
+
         <activity-alias
             android:name="com.osfans.trime.MainLauncherAlias"
             android:exported="true"

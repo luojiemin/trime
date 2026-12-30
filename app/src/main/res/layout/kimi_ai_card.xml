@@ -192,6 +192,39 @@ SPDX-License-Identifier: GPL-3.0-or-later
                 android:paddingEnd="8dp"
                 android:text="问历史"
                 android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/ai_translate_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="6dp"
+                android:gravity="center"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="翻译"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/ai_vocab_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="6dp"
+                android:gravity="center"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="加入生词本"
+                android:textSize="11sp" />
+
+            <TextView
+                android:id="@+id/ai_vocab_open_btn"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="6dp"
+                android:gravity="center"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:text="生词本"
+                android:textSize="11sp" />
         </LinearLayout>
     </HorizontalScrollView>
 

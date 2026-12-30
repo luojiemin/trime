@@ -41,9 +41,12 @@ import com.osfans.trime.ime.ai.session.AiOutputPolicy
 import com.osfans.trime.ime.ai.session.AiSessionResult
 import com.osfans.trime.ime.ai.session.AiSessionRunner
 import com.osfans.trime.ime.ai.session.AiSessionSource
+import com.osfans.trime.ime.ai.session.AiTranslatePolicy
 import com.osfans.trime.ime.ai.session.AiTurnKind
 import com.osfans.trime.ime.ai.session.RunTurnParams
 import com.osfans.trime.ime.ai.session.RunnerEndpoint
+import com.osfans.trime.ime.ai.vocab.VocabBookPolicy
+import com.osfans.trime.ime.ai.vocab.VocabBookRuntime
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.input.InputPrivacyGuard
 import kotlinx.coroutines.CancellationException
@@ -60,6 +63,7 @@ import splitties.dimensions.dp
 private enum class AiActionMode(val label: String) {
     POLISH("极速润色"),
     ASK("问 AI"),
+    TRANSLATE("翻译"),
     OB_TOOL("AI 写 Obsidian"),
 }
 
@@ -96,7 +100,11 @@ class AiCardController(
     private val continueButton: TextView
     private val fieldFollowupButton: TextView
     private val historyButton: TextView
+    private val translateButton: TextView
+    private val vocabButton: TextView
+    private val vocabOpenButton: TextView
 
+    private val vocabRepository by lazy { VocabBookRuntime.repository(service) }
     private val historyRepository by lazy { AiHistoryRuntime.repository(service) }
     private val sessionRunner by lazy {
         AiSessionRunner(historyRepository) { id -> providers.getOrPut(id) { AiProviders.create(id) } }
@@ -151,6 +159,9 @@ class AiCardController(
         continueButton = view.findViewById(R.id.ai_continue_btn)
         fieldFollowupButton = view.findViewById(R.id.ai_field_followup_btn)
         historyButton = view.findViewById(R.id.ai_history_btn)
+        translateButton = view.findViewById(R.id.ai_translate_btn)
+        vocabButton = view.findViewById(R.id.ai_vocab_btn)
+        vocabOpenButton = view.findViewById(R.id.ai_vocab_open_btn)
 
         styleViews()
         refreshOptionButtons()
@@ -169,6 +180,9 @@ class AiCardController(
         continueButton.setOnClickListener { startSessionTurn("", AiTurnKind.CONTINUE_TRUNCATED, sessionAtCall = activeSession) }
         fieldFollowupButton.setOnClickListener { onFieldFollowUpClicked() }
         historyButton.setOnClickListener { showHistoryList() }
+        translateButton.setOnClickListener { start("translate") }
+        vocabButton.setOnClickListener { addCurrentToVocabBook() }
+        vocabOpenButton.setOnClickListener { openVocabBook() }
         historyBackBtn.setOnClickListener { hideHistoryList() }
         historySearchBtn.setOnClickListener { onHistoryFilterClicked() }
         historyClearBtn.setOnClickListener { onHistoryClearClicked() }
@@ -194,7 +208,7 @@ class AiCardController(
             }
             btn.setTextColor(scope.colors.hilitedCandidateTextColor)
         }
-        listOf(lengthButton, deepButton, expandButton, continueButton, fieldFollowupButton, historyButton, historyBackBtn, historySearchBtn, historyClearBtn).forEach { btn ->
+        listOf(lengthButton, deepButton, expandButton, continueButton, fieldFollowupButton, historyButton, historyBackBtn, historySearchBtn, historyClearBtn, translateButton, vocabButton, vocabOpenButton).forEach { btn ->
             btn.isFocusable = false
             btn.background = GradientDrawable().apply {
                 setColor(scope.colors.hilitedCandidateBackColor)
@@ -239,6 +253,7 @@ class AiCardController(
         showTechDetail = false
         val mode = when {
             option.equals("ask", ignoreCase = true) -> AiActionMode.ASK
+            option.equals("translate", ignoreCase = true) -> AiActionMode.TRANSLATE
             option.equals("ob_tool", ignoreCase = true) || option.equals("ob", ignoreCase = true) -> AiActionMode.OB_TOOL
             else -> AiActionMode.POLISH
         }
@@ -316,6 +331,15 @@ class AiCardController(
 
         if (mode == AiActionMode.ASK) {
             startSessionTurn(currentSnapshot.promptText(), AiTurnKind.NEW_TOPIC, sessionAtCall = null)
+            return
+        }
+        if (mode == AiActionMode.TRANSLATE) {
+            startSessionTurn(
+                currentSnapshot.promptText(),
+                AiTurnKind.NEW_TOPIC,
+                sessionAtCall = null,
+                translateSetting = AppPrefs.defaultInstance().kimi.translateTarget.getValue(),
+            )
             return
         }
 
@@ -898,10 +922,11 @@ class AiCardController(
         question: String,
         kind: AiTurnKind,
         sessionAtCall: AiChatSession?,
+        translateSetting: String? = null,
     ) {
         val privacyBlock = InputPrivacyGuard.blockReason(service.currentInputEditorInfo)
         if (privacyBlock != null) {
-            titleView.text = "问 AI · 隐私保护拦截"
+            titleView.text = "${if (translateSetting != null) "翻译" else "问 AI"} · 隐私保护拦截"
             statusView.text = "未发起网络请求 · 未写入历史"
             statusView.setTextColor(Color.rgb(0xB5, 0x2B, 0x1F))
             outputView.text = privacyBlock
@@ -915,7 +940,7 @@ class AiCardController(
         activeJob?.cancel()
         val seq = ++requestSeq
         val epochAtStart = inputSessionEpoch
-        actionMode = AiActionMode.ASK
+        actionMode = if (translateSetting != null) AiActionMode.TRANSLATE else AiActionMode.ASK
         hideHistoryList()
         applyGuard.reset()
 
@@ -936,10 +961,16 @@ class AiCardController(
         val prefs = AppPrefs.defaultInstance().kimi
         val length = AiAnswerLength.fromWire(prefs.answerLength.getValue())
         val deep = prefs.deepMode.getValue()
-        val kindLabel = when (kind) {
-            AiTurnKind.NEW_TOPIC -> "问 AI"
-            AiTurnKind.EXPAND -> "继续展开"
-            AiTurnKind.CONTINUE_TRUNCATED -> "截断续答"
+        val targetLanguage = if (translateSetting != null && kind == AiTurnKind.NEW_TOPIC) {
+            AiTranslatePolicy.targetLanguageName(translateSetting, question)
+        } else {
+            ""
+        }
+        val kindLabel = when {
+            targetLanguage.isNotEmpty() -> "翻译"
+            kind == AiTurnKind.NEW_TOPIC -> "问 AI"
+            kind == AiTurnKind.EXPAND -> "继续展开"
+            kind == AiTurnKind.CONTINUE_TRUNCATED -> "截断续答"
             else -> "继续追问"
         }
         titleView.text = "$kindLabel · 生成中"
@@ -962,14 +993,18 @@ class AiCardController(
                 val result = sessionRunner.runTurn(
                     RunTurnParams(
                         sessionId = sessionId,
-                        source = baseSession?.source ?: AiSessionSource.KEYBOARD_ASK,
+                        source = if (translateSetting != null) AiSessionSource.TRANSLATE else (baseSession?.source ?: AiSessionSource.KEYBOARD_ASK),
                         existingSession = baseSession,
-                        userText = question,
-                        storeUserText = question,
+                        userText = if (targetLanguage.isNotEmpty()) AiTranslatePolicy.modelUserText(question) else question,
+                        storeUserText = if (targetLanguage.isNotEmpty()) AiTranslatePolicy.storeUserText(question, targetLanguage) else question,
                         kind = kind,
                         provider = providerId,
                         endpoint = RunnerEndpoint(ep.baseUrl, ep.apiKey, ep.model),
-                        baseSystemPrompt = "你是准确的中文助手，直接回答用户问题，不输出无关寒暄。",
+                        baseSystemPrompt = when {
+                            targetLanguage.isNotEmpty() -> AiTranslatePolicy.systemPromptForTarget(targetLanguage)
+                            baseSession?.source == AiSessionSource.TRANSLATE -> AiTranslatePolicy.followupSystemPrompt()
+                            else -> "你是准确的中文助手，直接回答用户问题，不输出无关寒暄。"
+                        },
                         length = length,
                         deepMode = deep,
                         image = null,
@@ -998,12 +1033,19 @@ class AiCardController(
                         )
                         renderState(reducer.state, appliedNote = null)
                         if (result.isTruncated) {
-                            titleView.text = "问 AI · 回答被长度截断"
+                            titleView.text = "${actionMode.label} · 回答被长度截断"
                             statusView.text = "回答被长度截断（${result.finishReason}），未当作完整答案，请点上方「继续」接着生成"
                             statusView.setTextColor(Color.rgb(0xB5, 0x2B, 0x1F))
                             continueButton.visibility = View.VISIBLE
                         } else {
-                            titleView.text = if (kind == AiTurnKind.NEW_TOPIC) "问 AI · 已完成" else "$kindLabel · 已完成"
+                            val doneTitle = if (result.session.source == AiSessionSource.TRANSLATE && kind == AiTurnKind.NEW_TOPIC) {
+                                "翻译"
+                            } else if (kind == AiTurnKind.NEW_TOPIC) {
+                                "问 AI"
+                            } else {
+                                kindLabel
+                            }
+                            titleView.text = "$doneTitle · 已完成"
                             continueButton.visibility = View.GONE
                             statusView.text = statusView.text.toString() + " · ${result.session.messages.size} 条会话消息"
                         }
@@ -1284,6 +1326,9 @@ class AiCardController(
                     put(cardBtnObj("replace", replaceButton))
                     put(cardBtnObj("append", appendButton))
                     put(cardBtnObj("close", closeButton))
+                    put(cardBtnObj("translate", translateButton))
+                    put(cardBtnObj("vocab", vocabButton))
+                    put(cardBtnObj("vocab_open", vocabOpenButton))
                     put(cardBtnObj("history_back", historyBackBtn))
                     put(cardBtnObj("history_search", historySearchBtn))
                     put(cardBtnObj("history_clear", historyClearBtn))
@@ -1291,6 +1336,94 @@ class AiCardController(
             )
             .put("historyRows", rowsArr)
             .toString()
+    }
+
+    private fun addCurrentToVocabBook() {
+        val block = InputPrivacyGuard.blockReason(service.currentInputEditorInfo)
+        if (block != null) {
+            statusView.text = "隐私保护拦截，未加入生词本：$block"
+            return
+        }
+        val snap = inputTextController.captureSnapshot()
+        if (snap == null) {
+            statusView.text = "未读取到输入框内容，未加入生词本"
+            return
+        }
+        val term = VocabBookPolicy.candidateFromBounds(snap.fullText, snap.selectionStart, snap.selectionEnd)
+        if (!VocabBookPolicy.isWordOrPhrase(term)) {
+            titleView.text = "加入生词本"
+            statusView.text = "请先选中一个单词或短语（不超过80字且非长句）再加入生词本"
+            return
+        }
+        val contextText = (if (snap.hasValidSelection()) snap.fullText else term).take(VocabBookPolicy.MAX_CONTEXT_CHARS)
+        val prefillMeaning = if (activeSession?.source == AiSessionSource.TRANSLATE && lastAssistantText.isNotBlank()) {
+            lastAssistantText.take(VocabBookPolicy.MAX_MEANING_CHARS)
+        } else {
+            ""
+        }
+        val now = System.currentTimeMillis()
+        val entry = com.osfans.trime.ime.ai.vocab.VocabEntry(
+            id = VocabBookPolicy.newId(),
+            term = term,
+            context = contextText,
+            meaning = prefillMeaning,
+            sourceUrl = "",
+            pageTitle = "键盘输入框",
+            createdAtMs = now,
+            updatedAtMs = now,
+            sourcePackage = service.currentInputEditorInfo?.packageName?.toString().orEmpty(),
+        )
+        service.lifecycleScope.launch {
+            val saved = withContext(Dispatchers.IO) { vocabRepository.upsert(entry) }
+            val count = withContext(Dispatchers.IO) { vocabRepository.list().size }
+            statusView.text = if (prefillMeaning.isNotBlank()) {
+                "已加入本地生词本「${saved.term}」（已带入本地译文作释义，共 $count 条，未写入问历史）"
+            } else {
+                "已加入本地生词本「${saved.term}」（共 $count 条，未写入问历史）"
+            }
+            if (prefillMeaning.isBlank() && AppPrefs.defaultInstance().kimi.vocabAutoMeaning.getValue()) {
+                requestCardVocabAiMeaning(saved)
+            }
+        }
+    }
+
+    private fun requestCardVocabAiMeaning(e: com.osfans.trime.ime.ai.vocab.VocabEntry) {
+        if (InputPrivacyGuard.blockReason(service.currentInputEditorInfo) != null) return
+        val providerId = AiProviderId.fromWire(AppPrefs.defaultInstance().kimi.chatProvider.getValue())
+        val ep = ProviderEndpointResolver.resolve(service, providerId, vision = false)
+        if (ep.apiKey.isNullOrBlank()) return
+        service.lifecycleScope.launch {
+            val result = sessionRunner.runTurn(
+                RunTurnParams(
+                    sessionId = "vocab-card-" + e.id,
+                    source = AiSessionSource.KEYBOARD_ASK,
+                    existingSession = null,
+                    userText = AiTranslatePolicy.vocabAiMeaningPrompt(e.term, e.context),
+                    storeUserText = e.term,
+                    kind = AiTurnKind.NEW_TOPIC,
+                    provider = providerId,
+                    endpoint = RunnerEndpoint(ep.baseUrl, ep.apiKey, ep.model),
+                    baseSystemPrompt = "你是简明词典助手，只给单词或短语的准确释义与语境含义，不输出无关内容。",
+                    length = AiAnswerLength.BRIEF,
+                    deepMode = false,
+                    allowNetwork = true,
+                    allowPersist = false,
+                ),
+            )
+            if (result is AiSessionResult.Ok) {
+                withContext(Dispatchers.IO) { vocabRepository.updateMeaning(e.id, result.answerText) }
+                if (root.visibility == View.VISIBLE) statusView.text = "已补充生词「${e.term}」的 AI 释义（未写入问历史）"
+            }
+        }
+    }
+
+    private fun openVocabBook() {
+        runCatching {
+            service.startActivity(
+                android.content.Intent(service, com.osfans.trime.ui.vocab.VocabBookActivity::class.java)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
     }
 
     fun dismissCard() {

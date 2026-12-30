@@ -49,8 +49,12 @@ class SwitchOptionWindow(di: DI) :
     private val scope: ThemeScope by instance()
     private val theme: Theme get() = scope.theme
 
-    private val staticEntries by lazy {
-        arrayOf(
+    private fun currentStaticEntries(): Array<SwitchOptionEntry.Static> {
+        val saLabel = com.osfans.trime.screenassist.ScreenAssistLifecyclePolicy.quickMenuState(
+            com.osfans.trime.data.prefs.AppPrefs.defaultInstance().screenAssist.enabled.getValue(),
+            service.isScreenAssistAccessibilityGranted(),
+        ).label
+        return arrayOf(
             SwitchOptionEntry.Static(
                 context.getString(R.string.symbol_keyboard_entry),
                 R.drawable.ic_baseline_symbols_24,
@@ -85,6 +89,21 @@ class SwitchOptionWindow(di: DI) :
                 context.getString(R.string.virtual_keyboard),
                 R.drawable.ic_baseline_keyboard_24,
                 SwitchOptionEntry.Static.Type.Keyboard,
+            ),
+            SwitchOptionEntry.Static(
+                saLabel,
+                R.drawable.ic_baseline_keyboard_24,
+                SwitchOptionEntry.Static.Type.ScreenAssistToggle,
+            ),
+            SwitchOptionEntry.Static(
+                "翻译选区",
+                R.drawable.ic_baseline_keyboard_24,
+                SwitchOptionEntry.Static.Type.ScreenAssistTranslate,
+            ),
+            SwitchOptionEntry.Static(
+                "生词本",
+                R.drawable.ic_baseline_book_24,
+                SwitchOptionEntry.Static.Type.VocabBook,
             ),
         )
     }
@@ -137,6 +156,21 @@ class SwitchOptionWindow(di: DI) :
                         SwitchOptionEntry.Static.Type.FloatingKeyboard -> {
                             windowManager.attachWindow(keyboardWindow)
                             service.toggleFloatingKeyboardFromUser()
+                        }
+
+                        SwitchOptionEntry.Static.Type.ScreenAssistToggle -> {
+                            service.toggleScreenAssistFromToolbar()
+                            view.postDelayed({ updateSchemaOptionEntries() }, 400L)
+                        }
+
+                        SwitchOptionEntry.Static.Type.ScreenAssistTranslate -> {
+                            windowManager.attachWindow(keyboardWindow)
+                            service.openToolbarTranslateCard()
+                        }
+
+                        SwitchOptionEntry.Static.Type.VocabBook -> {
+                            windowManager.attachWindow(keyboardWindow)
+                            service.openVocabBookFromToolbar()
                         }
 
                         SwitchOptionEntry.Static.Type.SchemaList -> showDialog { r ->
@@ -206,7 +240,7 @@ class SwitchOptionWindow(di: DI) :
         val switches = rime.run { schemaCached }.switches
         adapter.submitList(
             listOf(
-                *staticEntries,
+                *currentStaticEntries(),
                 *switches.mapNotNull { SwitchOptionEntry.fromSwitch(rime, it) }.toTypedArray(),
             ),
         )
@@ -259,7 +293,7 @@ class SwitchOptionWindow(di: DI) :
             service.lifecycleScope.launch {
                 adapter.submitList(
                     listOf(
-                        *staticEntries,
+                        *currentStaticEntries(),
                         *data.mapNotNull { SwitchOptionEntry.fromSwitch(rime, it) }.toTypedArray(),
                     ),
                 )

@@ -295,6 +295,10 @@ class InputView(
         aiCardController.start(option)
     }
 
+    fun startToolbarTranslateCard() {
+        aiCardController.start("translate")
+    }
+
     fun debugFloatingControlsJson(): String {
         val arr = org.json.JSONArray()
         for (i in 0 until floatingHeader.childCount) {
@@ -328,6 +332,13 @@ class InputView(
         }
     }
 
+    private fun collectTextViewPrefix(root: View, prefix: String, out: MutableList<TextView>) {
+        if (root is TextView && root.text?.toString()?.startsWith(prefix) == true) out.add(root)
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) collectTextViewPrefix(root.getChildAt(i) ?: continue, prefix, out)
+        }
+    }
+
     private fun viewCenterObj(v: View?): org.json.JSONObject {
         if (v == null) return org.json.JSONObject().put("shown", false)
         val loc = IntArray(2).also { v.getLocationOnScreen(it) }
@@ -349,9 +360,18 @@ class InputView(
         val menuTexts = mutableListOf<TextView>()
         collectTextView(this, "切换浮动键盘", menuTexts)
         val menuView = menuTexts.firstOrNull { it.isShown }
+        val saMenuTexts = mutableListOf<TextView>()
+        collectTextViewPrefix(this, "屏幕助手：", saMenuTexts)
+        val saMenuView = saMenuTexts.firstOrNull { it.isShown }
+        val trMenuTexts = mutableListOf<TextView>()
+        collectTextView(this, "翻译选区", trMenuTexts)
+        val trMenuView = trMenuTexts.firstOrNull { it.isShown }
         return org.json.JSONObject()
             .put("toolbarOverflow", viewCenterObj(leftBtn))
             .put("menuFloatingEntry", viewCenterObj(menuView))
+            .put("menuScreenAssistLabel", saMenuView?.text?.toString() ?: "")
+            .put("menuScreenAssistEntry", viewCenterObj(saMenuView))
+            .put("menuTranslateEntry", viewCenterObj(trMenuView))
             .toString()
     }
     private val wenyanAiBar by lazy {
