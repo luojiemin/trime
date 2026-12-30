@@ -7,6 +7,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
     <cache-path
         name="jarvis_tmp"
         path="jarvis_tmp/" />
+    <cache-path
+        name="jarvis_camera_tmp"
+        path="jarvis_camera_tmp/" />
     <files-path
         name="vocab_exports"
         path="vocab_book/exports/" />

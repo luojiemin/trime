@@ -68,6 +68,8 @@ import com.osfans.trime.ime.ai.vocab.VocabBookRuntime
 import com.osfans.trime.ime.ai.vocab.VocabEntry
 import com.osfans.trime.ime.floating.FloatingImeState
 import com.osfans.trime.ime.floating.PolicyRect
+import com.osfans.trime.jarvis.vision.JarvisVisionController
+import com.osfans.trime.jarvis.voice.JarvisVoiceDialogController
 import com.osfans.trime.screenassist.web.WebActionPolicy
 import com.osfans.trime.screenassist.web.WebPageFetcher
 import kotlinx.coroutines.CancellationException
@@ -132,6 +134,12 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     private var webTranslateBtn: TextView? = null
     private var webAskBtn: TextView? = null
     private var webPanelOpen = false
+    private var jarvisVoiceController: JarvisVoiceDialogController? = null
+    private var jarvisVisionController: JarvisVisionController? = null
+    private var jarvisVoiceChipView: TextView? = null
+    private var jarvisCameraChipView: TextView? = null
+    private var jarvisPickChipView: TextView? = null
+    private var jarvisExternalIntentActive = false
     private var lastFetchedWeb: WebPageFetcher.FetchedPage? = null
     private var lastWebFetchErrorCode = ""
     private var lastWebSourceUrl = ""
@@ -254,7 +262,12 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (!ScreenAssistLifecyclePolicy.allowsCaptureReadOrNetwork(AppPrefs.defaultInstance().screenAssist.enabled.getValue(), true)) return
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            if (panelView != null && !isDeviceKeyguardLocked() && jarvisExternalIntentActive) return
             val pkg = event.packageName?.toString()
+            if (panelView != null && isDeviceKeyguardLocked()) {
+                closePanel(discard = true, reason = "keyguard_locked_cancel")
+                return
+            }
             if (panelView != null && !pkg.isNullOrBlank() && pkg != cachedPkg && pkg != packageName && pkg != "com.android.systemui") {
                 val activeApp = activeApplicationPackage()
                 if (activeApp != null && activeApp != cachedPkg && activeApp != packageName) {
@@ -795,6 +808,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun removePanelView() {
+        releaseJarvisStageA()
         cancelPromptHideCheck()
         mainHandler.removeCallbacks(showKeyboardRunnable)
         mainHandler.removeCallbacks(panelRelayoutRunnable)
@@ -1478,13 +1492,19 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         val webBtn = mkSmallChip("读网页", "screen_assist_read_web") { toggleWebPanel() }
         val vaBtn = mkSmallChip("加入生词本", "screen_assist_vocab_add") { addScreenSelectionToVocab() }
         val voBtn = mkSmallChip("生词本", "screen_assist_vocab_open") { openVocabBookActivity() }
+        val jvBtn = mkSmallChip("语音对话", "screen_assist_jarvis_voice") { toggleJarvisVoiceSection() }
+        val camBtn = mkSmallChip("拍照问图", "screen_assist_jarvis_camera") { openJarvisVisionFromTool("camera") }
+        val pickBtn = mkSmallChip("相册选图", "screen_assist_jarvis_pick") { openJarvisVisionFromTool("pick") }
+        jarvisVoiceChipView = jvBtn
+        jarvisCameraChipView = camBtn
+        jarvisPickChipView = pickBtn
         exitAssistBtn = exB
         translateToolBtn = trBtn
         translateTargetBtn = tgBtn
         readWebToolBtn = webBtn
         vocabAddBtn = vaBtn
         vocabOpenBtn = voBtn
-        for (chip in listOf(exB, trBtn, tgBtn, webBtn, vaBtn, voBtn)) {
+        for (chip in listOf(exB, trBtn, tgBtn, webBtn, vaBtn, voBtn, jvBtn, camBtn, pickBtn)) {
             toolsInner.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { rightMargin = dp(6) })
         }
         val toolScroll = HorizontalScrollView(this).apply {
@@ -1494,6 +1514,13 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         toolScroll.addView(toolsInner)
         toolChipScroll = toolScroll
         chatBox.addView(toolScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) })
+        ensureJarvisStageAControllers()
+        jarvisVoiceController?.buildPanelView(this)?.let { v ->
+            chatBox.addView(v, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        }
+        jarvisVisionController?.buildPanelView(this)?.let { v ->
+            chatBox.addView(v, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
+        }
 
         val rv = TextView(this).apply {
             textSize = 13f
@@ -2357,6 +2384,16 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                     }
                 },
             )
+            .put("jarvisVoiceSectionVisible", jarvisVoiceController?.debugIsSectionVisible() == true)
+            .put("jarvisVoicePhase", jarvisVoiceController?.debugPhaseName() ?: "NONE")
+            .put("jarvisVoiceMicActive", jarvisVoiceController?.debugMicActive() == true)
+            .put("jarvisVoiceTtsActive", jarvisVoiceController?.debugTtsActive() == true)
+            .put("jarvisVoiceSessionActive", jarvisVoiceController?.debugSessionActive() == true)
+            .put("jarvisVisionSectionVisible", jarvisVisionController?.debugIsSectionVisible() == true)
+            .put("jarvisVisionHasPendingImage", jarvisVisionController?.debugHasPendingImage() == true)
+            .put("jarvisVisionMaxEdge", jarvisVisionController?.debugPendingImageMaxEdge() ?: 0)
+            .put("jarvisVisionExifStripped", jarvisVisionController?.debugPendingImageExifStripped() == true)
+            .put("jarvisVisionBytes", jarvisVisionController?.debugPendingBytes() ?: 0)
             .put("webPanelOpen", webBox?.visibility == View.VISIBLE)
             .put("webUrlFocused", webUrlEdit?.isFocused == true)
             .put("webPreviewText", webPreviewView?.text?.toString() ?: "")
@@ -2393,6 +2430,15 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                     put(panelBtnObj("web_explain", webExplainBtn))
                     put(panelBtnObj("web_translate", webTranslateBtn))
                     put(panelBtnObj("web_ask", webAskBtn))
+                    put(panelBtnObj("jarvis_voice_tool", jarvisVoiceChipView))
+                    put(panelBtnObj("jarvis_camera_tool", jarvisCameraChipView))
+                    put(panelBtnObj("jarvis_pick_tool", jarvisPickChipView))
+                    for ((name, v) in jarvisVoiceController?.debugButtons() ?: emptyMap()) {
+                        if (v.isShown && v.width > 0) put(panelBtnObj(name, v))
+                    }
+                    for ((name, v) in jarvisVisionController?.debugButtons() ?: emptyMap()) {
+                        if (v.isShown && v.width > 0) put(panelBtnObj(name, v))
+                    }
                 },
             )
             .toString()
@@ -2440,6 +2486,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     private fun switchMode(newMode: ScreenPanelMode) {
+        jarvisVoiceController?.cancelSession()
         if (panelMode == newMode) return
         webPanelOpen = false
         webBox?.visibility = View.GONE
@@ -3075,6 +3122,134 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             )
             File(filesDir, DIAG_FILE).writeText(obj.toString(), Charsets.UTF_8)
         }
+    }
+
+    private fun isDeviceKeyguardLocked(): Boolean = runCatching { getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true }.getOrDefault(false)
+
+    private fun releaseJarvisStageA() {
+        jarvisExternalIntentActive = false
+        jarvisVoiceController?.releaseAll()
+        jarvisVisionController?.releaseAll()
+        jarvisVoiceController = null
+        jarvisVisionController = null
+        jarvisVoiceChipView = null
+        jarvisCameraChipView = null
+        jarvisPickChipView = null
+    }
+
+    private fun ensureJarvisStageAControllers() {
+        if (jarvisVoiceController == null) {
+            jarvisVoiceController = JarvisVoiceDialogController(
+                this,
+                object : JarvisVoiceDialogController.Callbacks {
+                    override fun sessionScope() = serviceScope
+                    override fun runner() = sessionRunner
+                    override fun currentVoiceSession(): AiChatSession? = activeChatSession
+                    override fun onSessionUpdated(session: AiChatSession?) {
+                        activeChatSession = session
+                        copyButton?.isEnabled = lastResultText.isNotBlank()
+                    }
+
+                    override fun checkVoiceGate(): ScreenSafetyGate.Decision = jarvisSafetyDecision()
+
+                    override fun showAnswerText(text: String, isPartial: Boolean) = jarvisShowAnswerText(text)
+
+                    override fun onVoiceDebugEvent(state: String, reason: String, extraChars: Int) {
+                        writeDiag(state, reason, extraChars, 0, null, 0L, ScreenSendKind.TEXT_ONLY_USER)
+                    }
+                },
+            )
+        }
+        if (jarvisVisionController == null) {
+            jarvisVisionController = JarvisVisionController(
+                this,
+                object : JarvisVisionController.Callbacks {
+                    override fun sessionScope() = serviceScope
+                    override fun runner() = sessionRunner
+                    override fun onSessionUpdated(session: AiChatSession?) {
+                        activeChatSession = session
+                    }
+
+                    override fun onExternalPickerActive(active: Boolean) {
+                        mainHandler.post {
+                            jarvisExternalIntentActive = active
+                            val pv = panelView ?: return@post
+                            if (active) {
+                                pv.visibility = View.GONE
+                            } else {
+                                pv.visibility = View.VISIBLE
+                                updatePanelPositionForKeyboard()
+                            }
+                        }
+                    }
+
+                    override fun checkVisionGate(): ScreenSafetyGate.Decision = jarvisSafetyDecision()
+
+                    override fun getQuestionText(): String = questionEdit?.text?.toString()?.trim().orEmpty()
+
+                    override fun showAnswerText(text: String, isPartial: Boolean) = jarvisShowAnswerText(text)
+
+                    override fun onVisionDebugEvent(state: String, reason: String, imageBytes: Int) {
+                        writeDiag(state, reason, imageBytes, 0, null, 0L, ScreenSendKind.TEXT_ONLY_USER)
+                    }
+                },
+            )
+        }
+    }
+
+    private fun jarvisSafetyDecision(): ScreenSafetyGate.Decision {
+        val snap = readActiveAppWindow()
+        val gateCtx = buildGateContext(
+            pkg = snap.pkg.ifBlank { cachedPkg },
+            inputType = snap.inputType,
+            focusedPwd = snap.focusedPassword,
+            secureFlag = cachedHasSecureFlag,
+            screenshotErr = null,
+        )
+        return ScreenSafetyGate.decide(
+            ctx = gateCtx.copy(screenshotErrorCode = null),
+            nowMs = SystemClock.elapsedRealtime(),
+            lastCaptureAtMs = 0L,
+            cooldownUntilMs = 0L,
+            minIntervalMs = 1_000L,
+        )
+    }
+
+    private fun jarvisShowAnswerText(text: String) {
+        mainHandler.post {
+            lastResultText = text
+            resultView?.text = text
+            resultView?.visibility = View.VISIBLE
+            copyButton?.isEnabled = text.isNotBlank()
+        }
+    }
+
+    private fun toggleJarvisVoiceSection() {
+        ensureJarvisStageAControllers()
+        val show = !(jarvisVoiceController?.debugIsSectionVisible() == true)
+        if (show) jarvisVisionController?.showSection(false)
+        jarvisVoiceController?.showSection(show)
+        updatePanelPositionForKeyboard()
+    }
+
+    private fun openJarvisVisionFromTool(mode: String) {
+        ensureJarvisStageAControllers()
+        jarvisVoiceController?.showSection(false)
+        jarvisVisionController?.showSection(true)
+        updatePanelPositionForKeyboard()
+        if (mode == "camera") jarvisVisionController?.launchCamera() else jarvisVisionController?.launchPhotoPicker()
+    }
+
+    fun debugInjectJarvisVoiceTranscript(text: String) {
+        ensureJarvisStageAControllers()
+        jarvisVoiceController?.showSection(true)
+        jarvisVoiceController?.debugInjectSyntheticTranscript(text)
+    }
+
+    fun debugLoadJarvisSyntheticImage() {
+        ensureJarvisStageAControllers()
+        jarvisVisionController?.showSection(true)
+        jarvisVisionController?.debugLoadSyntheticImageForTest()
     }
 
     private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()

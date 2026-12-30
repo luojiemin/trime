@@ -116,6 +116,14 @@ class VoiceCleanupTestReceiver : BroadcastReceiver() {
                         com.osfans.trime.ime.core.TrimeInputMethodService.debugActiveInstance?.get()?.toggleScreenAssistFromToolbar()
                     }
 
+                    "jarvis_voice_inject" -> android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugInjectJarvisVoiceTranscript(intent.getStringExtra("text").orEmpty())
+                    }
+
+                    "jarvis_vision_synthetic" -> android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugLoadJarvisSyntheticImage()
+                    }
+
                     "set_prompt" -> android.os.Handler(android.os.Looper.getMainLooper()).post {
                         com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugSetPromptText(intent.getStringExtra("text") ?: "")
                     }
