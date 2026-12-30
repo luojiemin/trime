@@ -9,6 +9,7 @@ import android.app.Dialog
 import android.content.Intent
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
+import android.view.inputmethod.ExtractedTextRequest
 import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.R
@@ -22,11 +23,13 @@ import com.osfans.trime.data.theme.ColorManager
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.data.theme.model.LiquidKeyboard
+import com.osfans.trime.ime.ai.AiCardController
 import com.osfans.trime.ime.clipboard.ClipboardWindow
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.dialog.EnabledSchemaPickerDialog
 import com.osfans.trime.ime.mode.KeyboardMode
 import com.osfans.trime.ime.mode.KeyboardModeManager
+import com.osfans.trime.ime.p4.P4DispatchController
 import com.osfans.trime.ime.switches.SwitchOptionWindow
 import com.osfans.trime.ime.symbol.LiquidWindow
 import com.osfans.trime.ime.window.BoardWindowManager
@@ -57,7 +60,9 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
     private val windowManager: BoardWindowManager by instance()
     private val keyboardWindow: KeyboardWindow by instance()
     private val liquidWindow: LiquidWindow by instance()
+    private val p4DispatchController: P4DispatchController by instance()
     private val keyboardModeManager: KeyboardModeManager by instance()
+    private val aiCardController: AiCardController by instance()
 
     private val prefs = AppPrefs.defaultInstance()
 
@@ -122,6 +127,19 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
             }
 
             override fun onAction(action: KeyAction) {
+                if (action.command == "select_mode") {
+                    if (action.option == "off") TextSelectionMode.exit() else TextSelectionMode.toggle(service)
+                    return
+                }
+                if (TextSelectionMode.active) {
+                    val moveKey = SelectionModeLogic.movementKeyCode(action.code, action.text.ifEmpty { action.commit })
+                    when {
+                        moveKey != 0 -> TextSelectionMode.sendShiftMove(service, moveKey)
+                        SelectionModeLogic.isEscape(action.code) -> TextSelectionMode.exit()
+                    }
+                    return
+                }
+
                 val text = action.getText(KeyboardWindow.currentKeyboard)
                 val shouldHandle = when {
                     action.commit.isNotEmpty() -> {
@@ -193,13 +211,41 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     "date" -> service.commitText(customFormatDateTime(arg))
                     "insert_time" -> handleInsertTime(arg)
                     "ime_mode" -> KeyboardMode.fromWireName(arg)?.let { keyboardModeManager.switchTo(it) }
+                    "kimi_ai" -> aiCardController.start(arg)
+                    "ob_action" -> p4DispatchController.runOption(arg)
                     "run" -> handleRunCommand(arg)
                     "apply" -> handleApplyCommand(arg)
                     "share_text" -> service.shareText()
+                    "select_text" -> handleTextSelection(arg)
                     "select_candidate" -> handleSelectCandidate(arg)
                     "switch_hide_key_symbol" -> switchHideKeySymbol()
                     "switch_hide_key_hint" -> switchHideKeyHint()
                     else -> handleIntentAction(action.command, arg)
+                }
+            }
+
+            private fun handleTextSelection(option: String) {
+                val kind = TextBoundarySelector.kindForOption(option) ?: return
+                val ic = service.currentInputConnection ?: return
+                try {
+                    val et = ic.getExtractedText(ExtractedTextRequest(), 0)
+                    val full: String
+                    val selStart: Int
+                    val selEnd: Int
+                    if (et != null && et.text != null) {
+                        full = et.text.toString()
+                        selStart = et.selectionStart
+                        selEnd = et.selectionEnd
+                    } else {
+                        val before = ic.getTextBeforeCursor(20000, 0)?.toString().orEmpty()
+                        val after = ic.getTextAfterCursor(20000, 0)?.toString().orEmpty()
+                        full = before + after
+                        selStart = before.length
+                        selEnd = before.length
+                    }
+                    val range = TextBoundarySelector.rangeFor(full, selStart, selEnd, kind) ?: return
+                    ic.setSelection(range.first, range.second)
+                } catch (_: Exception) {
                 }
             }
 

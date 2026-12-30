@@ -52,6 +52,7 @@ switches:
 # 输入引擎
 engine:
   processors:
+    - lua_processor@*zrm_aux_commit  # 自然码形义辅码空格一键上屏（仅 3 字母辅码输入生效）
     - lua_processor@*select_character  # 以词定字
     - ascii_composer
     - recognizer
@@ -86,6 +87,7 @@ engine:
     - lua_translator@*calc_translator    # 计算器
     - lua_translator@*force_gc           # 暴力 GC
   filters:
+    - lua_filter@*zrm_aux_filter                    # 自然码形义辅码单字筛选（无辅码输入时透传）
     - lua_filter@*corrector                         # 错音错字提示
     - reverse_lookup_filter@radical_reverse_lookup  # 部件拆字滤镜
     - lua_filter@*autocap_filter                    # 英文自动大写

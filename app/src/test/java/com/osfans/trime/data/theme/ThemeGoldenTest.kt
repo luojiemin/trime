@@ -115,7 +115,7 @@ class ThemeGoldenTest :
 
                 Then("color schemes and preset keys are decoded") {
                     theme.presetColorSchemes.size shouldBe 37
-                    theme.presetKeys.size shouldBe 112
+                    theme.presetKeys.size shouldBe 120
                     val brightnessDown = theme.presetKeys.getValue("BRIGHTNESS_DOWN")
                     brightnessDown.label shouldBe "亮度-"
                     brightnessDown.send shouldBe "BRIGHTNESS_DOWN"
@@ -134,7 +134,7 @@ class ThemeGoldenTest :
                     default.height shouldBe 44f
                     default.lock shouldBe true
                     default.asciiMode shouldBe 0
-                    default.keys.size shouldBe 47
+                    default.keys.size shouldBe 49
                     default.keys.first().click shouldBe
                         KeyActionToken.Plain("1")
                     default.keys.first().longClick shouldBe

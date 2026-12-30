@@ -14,6 +14,7 @@ import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import com.osfans.trime.R
 import com.osfans.trime.core.data.DataStorageMode
+import com.osfans.trime.ime.ai.KimiConfig
 import com.osfans.trime.ime.candidates.compact.CompactCandidateMode
 import com.osfans.trime.ime.candidates.popup.PopupCandidatesLayout
 import com.osfans.trime.ime.candidates.popup.PopupCandidatesMode
@@ -50,6 +51,9 @@ class AppPrefs(
     val candidates = Candidates(shared).register()
     val clipboard = Clipboard(shared).register()
     val advanced = Advanced(shared).register()
+    val kimi = Kimi(shared).register()
+    val obsidian = Obsidian(shared).register()
+    val voice = Voice(shared).register()
 
     @Keep
     private val onSharedPreferenceChangeListener =
@@ -163,6 +167,8 @@ class AppPrefs(
             const val MAX_SPAN_COUNT = "max_span_count"
             const val MAX_SPAN_COUNT_LANDSCAPE = "max_span_count_landscape"
             const val HORIZONTAL_CANDIDATE_MODE = "horizontal_candidate_mode"
+            const val SHOW_TOOLBAR_POLISH = "toolbar_show_polish"
+            const val SHOW_TOOLBAR_CLIPBOARD = "toolbar_show_clipboard"
         }
 
         enum class LandscapeMode(override val stringRes: Int) : PreferenceDelegateEnum {
@@ -187,6 +193,8 @@ class AppPrefs(
         val hideInputBar = switch(R.string.hide_input_bar, HIDE_INPUT_BAR, false)
         val hideKeySymbol = switch(R.string.hide_key_symbol, HIDE_KEY_SYMBOL, false)
         val hideKeyHint = switch(R.string.hide_key_hint, HIDE_KEY_HINT, false)
+        val showToolbarPolish = switch(R.string.toolbar_show_polish, SHOW_TOOLBAR_POLISH, false)
+        val showToolbarClipboard = switch(R.string.toolbar_show_clipboard, SHOW_TOOLBAR_CLIPBOARD, true)
 
         val soundOnKeyPress = switch(R.string.sound_on_keypress, SOUND_ON_KEYPRESS, false)
         val soundVolume = int(
@@ -431,6 +439,45 @@ class AppPrefs(
             CLIPBOARD_RETURN_AFTER_PASTE,
             true,
         ) { clipboardListening.getValue() }
+    }
+
+    class Obsidian(
+        shared: SharedPreferences,
+    ) : PreferenceDelegateOwner(shared) {
+        companion object {
+            const val TREE_URI = "obsidian_tree_uri"
+            const val INBOX_FILE = "obsidian_inbox_file"
+            const val DEFAULT_INBOX_FILE = "TrimeInbox.md"
+            const val DAILY_FILE = "obsidian_daily_file"
+            const val DEFAULT_DAILY_FILE = "YYYY-MM-DD.md"
+        }
+
+        val treeUri = string(TREE_URI, "")
+        val inboxFile = string(INBOX_FILE, DEFAULT_INBOX_FILE)
+        val dailyFile = string(DAILY_FILE, DEFAULT_DAILY_FILE)
+    }
+
+    class Kimi(
+        shared: SharedPreferences,
+    ) : PreferenceDelegateOwner(shared) {
+        companion object {
+            const val BASE_URL = "kimi_base_url"
+            const val MODEL = "kimi_model"
+        }
+
+        val baseUrl = string(BASE_URL, KimiConfig.DEFAULT_BASE_URL)
+        val model = string(MODEL, KimiConfig.DEFAULT_MODEL)
+    }
+
+    class Voice(
+        shared: SharedPreferences,
+    ) : PreferenceDelegateOwner(shared) {
+        companion object {
+            const val LANGUAGE = "voice_language"
+            const val DEFAULT_LANGUAGE = "zh_en"
+        }
+
+        val language = string(LANGUAGE, DEFAULT_LANGUAGE)
     }
 
     class Advanced(

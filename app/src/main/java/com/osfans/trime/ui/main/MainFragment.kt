@@ -68,6 +68,21 @@ class MainFragment : PaddingPreferenceFragment() {
                     NavigationRoute.General,
                 )
                 addDestinationPreference(
+                    R.string.kimi_settings,
+                    R.drawable.ic_baseline_tune_24,
+                    NavigationRoute.Kimi,
+                )
+                addDestinationPreference(
+                    R.string.obsidian_settings,
+                    R.drawable.ic_baseline_snippet_folder_24,
+                    NavigationRoute.Obsidian,
+                )
+                addDestinationPreference(
+                    R.string.voice_settings,
+                    R.drawable.ic_baseline_tune_24,
+                    NavigationRoute.Voice,
+                )
+                addDestinationPreference(
                     R.string.virtual_keyboard,
                     R.drawable.ic_baseline_keyboard_24,
                     NavigationRoute.VirtualKeyboard,

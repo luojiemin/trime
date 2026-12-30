@@ -49,6 +49,8 @@ import com.osfans.trime.data.theme.ThemeManager
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.ime.composition.CandidatesView
 import com.osfans.trime.ime.keyboard.InputFeedbackManager
+import com.osfans.trime.ime.keyboard.SelectionModeLogic
+import com.osfans.trime.ime.keyboard.TextSelectionMode
 import com.osfans.trime.receiver.RimeIntentReceiver
 import com.osfans.trime.util.any
 import com.osfans.trime.util.findSectionFrom
@@ -604,6 +606,20 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
             clearComposition()
         }
         InputFeedbackManager.finishInput()
+        inputView?.onInputSessionEnded()
+    }
+
+    override fun onWindowHidden() {
+        super.onWindowHidden()
+        inputView?.onInputSessionEnded()
+    }
+
+    fun finishCompositionForTextEdit() {
+        currentInputConnection?.finishComposingText()
+        composingText = ""
+        postRimeJob {
+            clearComposition()
+        }
     }
 
     fun commitText(text: String) {
@@ -756,6 +772,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         keyCode: Int,
         event: KeyEvent,
     ): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && TextSelectionMode.active && TextSelectionMode.handleHardwareDown(this, keyCode)) {
+            return true
+        }
         if (inputDeviceManager.evaluateOnKeyDown(event, this)) {
             decorLocationUpdated = false
             forceShowSelf()
@@ -766,7 +785,10 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     override fun onKeyUp(
         keyCode: Int,
         event: KeyEvent,
-    ): Boolean = forwardKeyEvent(event) || super.onKeyUp(keyCode, event)
+    ): Boolean {
+        if (TextSelectionMode.active && !SelectionModeLogic.passesHardware(keyCode)) return true
+        return forwardKeyEvent(event) || super.onKeyUp(keyCode, event)
+    }
 
     // Added in API level 14, deprecated in 29
     // it's needed because editors still use it even on API 36

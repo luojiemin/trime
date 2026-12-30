@@ -251,4 +251,37 @@
     <string name="word_segment">Word segment</string>
     <string name="star_success">Star success</string>
     <string name="ignore_system_gesture_insets">Ignore system gesture insets</string>
+    <string name="kimi_settings">Kimi AI settings</string>
+    <string name="kimi_api_key">Kimi API Key</string>
+    <string name="kimi_base_url">Kimi Base URL</string>
+    <string name="kimi_model">Kimi model ID</string>
+    <string name="kimi_config_status">Effective endpoint and model</string>
+    <string name="kimi_key_status_format">Key: %1$s (tap to change; stored encrypted in Android Keystore)</string>
+    <string name="kimi_endpoint_status_format">Endpoint: %1$s\nModel sent explicitly on every request: %2$s</string>
+    <string name="kimi_api_key_dialog_hint">Paste API Key</string>
+    <string name="kimi_api_key_dialog_message">The input field stays empty and masked. Tap OK to save an encrypted key; use Clear to remove the stored key.</string>
+    <string name="kimi_clear_key">Clear</string>
+    <string name="kimi_save_failed">Failed to save key</string>
+    <string name="obsidian_settings">Obsidian / Todos</string>
+    <string name="obsidian_vault_tree">Obsidian Vault folder (SAF)</string>
+    <string name="obsidian_vault_empty_summary">Not selected. Tap to choose a vault folder via system file picker.</string>
+    <string name="obsidian_inbox_file">Todo Inbox relative path</string>
+    <string name="obsidian_daily_file">Daily note relative path</string>
+    <string name="obsidian_path_summary_format">Path: %1$s → target: %2$s</string>
+    <string name="obsidian_path_dialog_hint">Vault-relative path (/ for subfolders). Date tokens: YYYY, MM, DD. No absolute paths, backslashes, .. or unsafe characters.</string>
+    <string name="obsidian_marquee_show_status">Marquee: show status text</string>
+    <string name="obsidian_marquee_show_open">Marquee: show open todo summary</string>
+    <string name="obsidian_marquee_show_done">Marquee: show completed todo summary</string>
+    <string name="toolbar_show_polish">Toolbar: show Polish button</string>
+    <string name="toolbar_show_clipboard">Toolbar: show Clipboard button</string>
+    <string name="obsidian_auth_status">Persisted SAF authorization</string>
+    <string name="obsidian_auth_none_summary">No vault selected yet</string>
+    <string name="obsidian_auth_flags_summary">Persisted permissions: read %1$s / write %2$s</string>
+    <string name="voice_settings">Voice / speech recognition</string>
+    <string name="voice_language">Recognition language</string>
+    <string name="voice_language_zh_en">Chinese + English</string>
+    <string name="voice_language_zh">Chinese only</string>
+    <string name="voice_language_en">English only</string>
+    <string name="voice_request_summary">Requested recognizer settings</string>
+    <string name="voice_request_summary_format">EXTRA_LANGUAGE=%1$s · EXTRA_LANGUAGE_PREFERENCES=%2$s (actual support depends on the device recognition service)</string>
 </resources>

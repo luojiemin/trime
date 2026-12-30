@@ -6,15 +6,21 @@
 package com.osfans.trime.ime.bar.ui
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.view.View
 import androidx.annotation.DrawableRes
 import androidx.core.view.children
+import androidx.core.view.isVisible
+import androidx.preference.PreferenceManager
 import com.google.android.flexbox.AlignItems
 import com.google.android.flexbox.FlexDirection
 import com.google.android.flexbox.FlexboxLayout
 import com.google.android.flexbox.JustifyContent
+import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeScope
 import com.osfans.trime.data.theme.model.ToolBar
+import com.osfans.trime.ime.bar.ToolbarVisibility
 import splitties.dimensions.dp
 import splitties.views.dsl.core.Ui
 import splitties.views.dsl.core.view
@@ -36,6 +42,40 @@ class ButtonsBarUi(
 
     private val defaultButtonSize = theme.style.run { candidateViewHeight + commentHeight }
 
+    private val sharedPrefs: SharedPreferences by lazy { PreferenceManager.getDefaultSharedPreferences(ctx) }
+    private val trackedButtons = mutableListOf<Pair<String, ToolButton>>()
+    private var prefListenerRegistered = false
+
+    private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        applyToolbarVisibility()
+    }
+
+    private fun isActionVisible(action: String): Boolean = ToolbarVisibility.isButtonVisible(
+        action,
+        sharedPrefs.getBoolean(AppPrefs.Keyboard.SHOW_TOOLBAR_POLISH, false),
+        sharedPrefs.getBoolean(AppPrefs.Keyboard.SHOW_TOOLBAR_CLIPBOARD, true),
+    )
+
+    private fun applyToolbarVisibility() {
+        trackedButtons.forEach { (action, btn) ->
+            btn.isVisible = isActionVisible(action)
+        }
+    }
+
+    private fun registerPrefListener() {
+        if (!prefListenerRegistered) {
+            sharedPrefs.registerOnSharedPreferenceChangeListener(prefListener)
+            prefListenerRegistered = true
+        }
+    }
+
+    private fun unregisterPrefListener() {
+        if (prefListenerRegistered) {
+            sharedPrefs.unregisterOnSharedPreferenceChangeListener(prefListener)
+            prefListenerRegistered = false
+        }
+    }
+
     private fun toolButton(
         buttonConfig: ToolBar.Button?,
         @DrawableRes icon: Int = 0,
@@ -49,6 +89,8 @@ class ButtonsBarUi(
                     true
                 }
             }
+            isVisible = isActionVisible(buttonConfig.action)
+            trackedButtons.add(buttonConfig.action to this)
         }
     } else {
         ToolButton(ctx, icon, scope).apply {
@@ -68,6 +110,20 @@ class ButtonsBarUi(
             }
             root.addView(button, lParams)
         }
+
+        registerPrefListener()
+        root.addOnAttachStateChangeListener(
+            object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) {
+                    registerPrefListener()
+                    applyToolbarVisibility()
+                }
+
+                override fun onViewDetachedFromWindow(v: View) {
+                    unregisterPrefListener()
+                }
+            },
+        )
     }
 
     internal fun getButtonSize(config: ToolBar.Button?, customDefaultSize: Int = defaultButtonSize): Pair<Int, Int> {
@@ -93,5 +149,6 @@ class ButtonsBarUi(
     fun refreshColors() {
         firstButton?.refreshColors()
         root.children.forEach { (it as ToolButton).refreshColors() }
+        applyToolbarVisibility()
     }
 }

@@ -1,0 +1,19 @@
+# Rime dictionary
+# encoding: utf-8
+#
+# 项目独立扩展词典（aieff_ext）
+# 用途：在不修改上游 cn_dicts/base、ext、tencent、others 等原始词库文件的前提下，为后续新增词汇提供独立挂载点。
+# 上游 rime-ice 当前核对版本：commit 1b6b7d8f02889df9a7fb17e6597bcb4b3835c8f9（2026-12-23），与本地 cn_dicts 内容一致。
+# 挂载方式：在 rime_ice.dict.yaml 的 import_tables 末尾挂载 cn_dicts/aieff_ext（雾凇全拼与自然码双拼共用该词典）。
+# 许可：本文件内初始种子词条为项目自建术语（非第三方流行词采集），随本仓库以 GPL-3.0-or-later 授权发布。
+# 格式说明：词条<TAB>拼音（多音节以空格分隔，v 拼写用于 lü 类韵母如 lv），sort: by_weight；新增词条追加到 ... 之后即可。
+---
+name: aieff_ext
+version: "2026-12-29"
+sort: by_weight
+...
+同文输入法	tong wen shu ru fa
+自然码双拼	zi ran ma shuang pin
+形义辅码	xing yi fu ma
+词库扩展	ci ku kuo zhan
+效率键盘	xiao lv jian pan

@@ -15,7 +15,10 @@ import com.osfans.trime.ui.main.settings.CandidatesSettingsFragment
 import com.osfans.trime.ui.main.settings.ClipboardSettingsFragment
 import com.osfans.trime.ui.main.settings.GeneralSettingsFragment
 import com.osfans.trime.ui.main.settings.KeyboardSettingsFragment
+import com.osfans.trime.ui.main.settings.KimiSettingsFragment
+import com.osfans.trime.ui.main.settings.ObsidianSettingsFragment
 import com.osfans.trime.ui.main.settings.ProfileSettingsFragment
+import com.osfans.trime.ui.main.settings.VoiceSettingsFragment
 import com.osfans.trime.ui.main.settings.schema.SchemaListFragment
 import com.osfans.trime.ui.main.settings.theme.ThemeSettingsFragment
 import com.osfans.trime.ui.main.settings.userdict.UserDictionaryFragment
@@ -39,6 +42,15 @@ sealed class NavigationRoute : Parcelable {
 
     @Serializable
     data object General : NavigationRoute()
+
+    @Serializable
+    data object Kimi : NavigationRoute()
+
+    @Serializable
+    data object Obsidian : NavigationRoute()
+
+    @Serializable
+    data object Voice : NavigationRoute()
 
     @Serializable
     data object VirtualKeyboard : NavigationRoute()
@@ -84,6 +96,15 @@ sealed class NavigationRoute : Parcelable {
 
             fragment<GeneralSettingsFragment, General> {
                 label = ctx.getString(R.string.general)
+            }
+            fragment<KimiSettingsFragment, Kimi> {
+                label = ctx.getString(R.string.kimi_settings)
+            }
+            fragment<ObsidianSettingsFragment, Obsidian> {
+                label = ctx.getString(R.string.obsidian_settings)
+            }
+            fragment<VoiceSettingsFragment, Voice> {
+                label = ctx.getString(R.string.voice_settings)
             }
             fragment<KeyboardSettingsFragment, VirtualKeyboard> {
                 label = ctx.getString(R.string.virtual_keyboard)

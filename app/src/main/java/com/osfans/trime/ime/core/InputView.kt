@@ -6,24 +6,31 @@
 package com.osfans.trime.ime.core
 
 import android.annotation.SuppressLint
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.ContextThemeWrapper
+import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InlineSuggestionsResponse
 import android.widget.ImageView
+import android.widget.TextView
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
+import androidx.core.view.isInvisible
+import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.lifecycle.lifecycleScope
 import com.osfans.trime.core.CompositionProto
 import com.osfans.trime.core.RimeMessage
 import com.osfans.trime.daemon.RimeSession
+import com.osfans.trime.data.obsidian.TodoRuntime
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.theme.Theme
 import com.osfans.trime.data.theme.ThemeScope
+import com.osfans.trime.ime.ai.AiCardController
 import com.osfans.trime.ime.bar.InputBarDelegate
 import com.osfans.trime.ime.broadcast.EnterKeyDisplayDelegate
 import com.osfans.trime.ime.broadcast.InputBroadcastReceiver
@@ -34,10 +41,14 @@ import com.osfans.trime.ime.composition.PreeditDelegate
 import com.osfans.trime.ime.keyboard.CommonKeyboardActionListener
 import com.osfans.trime.ime.keyboard.KeyboardPrefs.isLandscapeMode
 import com.osfans.trime.ime.keyboard.KeyboardWindow
+import com.osfans.trime.ime.keyboard.TextSelectionMode
 import com.osfans.trime.ime.mode.CodeWindow
+import com.osfans.trime.ime.mode.KeyboardMode
 import com.osfans.trime.ime.mode.KeyboardModeManager
 import com.osfans.trime.ime.mode.TodoWindow
 import com.osfans.trime.ime.mode.VoiceWindow
+import com.osfans.trime.ime.p4.P4BottomBar
+import com.osfans.trime.ime.p4.P4DispatchController
 import com.osfans.trime.ime.popup.PopupDelegate
 import com.osfans.trime.ime.symbol.LiquidWindow
 import com.osfans.trime.ime.window.BoardWindowManager
@@ -104,6 +115,7 @@ class InputView(
         }
 
     private val updateWindowViewHeightJob: Job
+    private val todoStateCollectJob: Job
 
     override val di = DI {
         bindInstance<InputView> { this@InputView }
@@ -126,6 +138,8 @@ class InputView(
         bindSingleton { VoiceWindow(di) }
         bindSingleton { TodoWindow(di) }
         bindSingleton { KeyboardModeManager(di) }
+        bindSingleton { AiCardController(di, this@InputView) }
+        bindSingleton { P4DispatchController(di) }
     }
 
     private val broadcaster: InputBroadcaster by instance()
@@ -139,6 +153,9 @@ class InputView(
     private val codeWindow: CodeWindow by instance()
     private val voiceWindow: VoiceWindow by instance()
     private val todoWindow: TodoWindow by instance()
+    private val aiCardController: AiCardController by instance()
+    private val p4DispatchController: P4DispatchController by instance()
+    private val keyboardModeManager: KeyboardModeManager by instance()
 
     private val candidatesMode by AppPrefs.defaultInstance().candidates.mode
 
@@ -175,6 +192,7 @@ class InputView(
         }
 
     val keyboardView: View
+    private lateinit var selectionBanner: TextView
 
     /** Restyles colors after a scheme switch without rebuilding the view tree. */
     fun refreshColors() {
@@ -199,6 +217,12 @@ class InputView(
         // show KeyboardWindow by default
         windowManager.attachWindow(KeyboardWindow)
 
+        val p4BottomBar = P4BottomBar(
+            context = context,
+            scope = scope,
+            onOpenTodo = { keyboardModeManager.switchTo(KeyboardMode.TODO) },
+        )
+
         keyboardBackground.imageDrawable = scope.drawable("keyboard_background")
 
         keyboardView =
@@ -212,6 +236,27 @@ class InputView(
                 )
                 add(
                     inputBar.view,
+                    lParams(matchParent, dp(inputBar.themedHeight)) {
+                        topOfParent()
+                        centerHorizontally()
+                    },
+                )
+                add(
+                    TextView(context).apply {
+                        text = "选择模式：H左 J下 K上 L右 扩展选区 · Esc / 再长按 Shift / 点此退出"
+                        textSize = 12f
+                        gravity = Gravity.CENTER
+                        setTypeface(typeface, android.graphics.Typeface.BOLD)
+                        setTextColor(scope.colors.hilitedCandidateTextColor)
+                        background = GradientDrawable().apply {
+                            setColor(scope.colors.hilitedCandidateBackColor)
+                            cornerRadius = dp(4).toFloat()
+                        }
+                        isFocusable = false
+                        isClickable = true
+                        visibility = View.INVISIBLE
+                        setOnClickListener { TextSelectionMode.exit() }
+                    }.also { selectionBanner = it },
                     lParams(matchParent, dp(inputBar.themedHeight)) {
                         topOfParent()
                         centerHorizontally()
@@ -237,7 +282,15 @@ class InputView(
                     windowManager.view,
                     lParams {
                         below(inputBar.view)
+                        above(p4BottomBar.marqueeView)
+                    },
+                )
+                add(
+                    p4BottomBar.marqueeView,
+                    lParams(matchParent, dp(28)) {
                         above(bottomPaddingSpace)
+                        startOfParent()
+                        endOfParent()
                     },
                 )
                 add(
@@ -248,7 +301,25 @@ class InputView(
                         bottomOfParent()
                     },
                 )
+                add(
+                    aiCardController.root,
+                    lParams(0, 0) {
+                        below(inputBar.view)
+                        above(p4BottomBar.marqueeView)
+                        startOfParent()
+                        endOfParent()
+                        marginStart = dp(4)
+                        marginEnd = dp(4)
+                        topMargin = dp(4)
+                        bottomMargin = dp(4)
+                    },
+                )
             }
+
+        TextSelectionMode.onChanged = { active ->
+            inputBar.view.isInvisible = active
+            selectionBanner.isVisible = active
+        }
 
         updateWindowViewHeightJob =
             service.lifecycleScope.launch {
@@ -258,6 +329,14 @@ class InputView(
                     }
                 }
             }
+
+        todoStateCollectJob =
+            service.lifecycleScope.launch {
+                TodoRuntime.state.collect { snapshot -> p4BottomBar.render(snapshot) }
+            }
+        if (AppPrefs.defaultInstance().obsidian.treeUri.getValue().isNotBlank()) {
+            service.lifecycleScope.launch { TodoRuntime.refresh(updateStatus = false) }
+        }
 
         updateKeyboardSize()
 
@@ -335,12 +414,21 @@ class InputView(
         updateEnterKeyLabel(info)
         broadcaster.onStartInput(info)
         if (!restarting) {
-            windowManager.attachWindow(KeyboardWindow)
+            TextSelectionMode.exit()
+            aiCardController.onInputContextChanged()
+            if (!voiceWindow.handleStartInputResume()) {
+                windowManager.attachWindow(KeyboardWindow)
+            }
         }
     }
 
     fun updateEnterKeyLabel(info: EditorInfo) {
         enterKeyDisplay.updateLabelOnEditorInfo(info)
+    }
+
+    fun onInputSessionEnded() {
+        TextSelectionMode.exit()
+        voiceWindow.onInputSessionEnded()
     }
 
     override fun handleRimeMessage(it: RimeMessage<*>) {
@@ -391,10 +479,13 @@ class InputView(
     fun handleInlineSuggestions(response: InlineSuggestionsResponse): Boolean = inputBar.handleInlineSuggestions(response)
 
     override fun onDetachedFromWindow() {
+        TextSelectionMode.onChanged = null
+        aiCardController.onViewDestroyed()
         ViewCompat.setOnApplyWindowInsetsListener(this, null)
         // cancel the notification job and clear all broadcast receivers,
         // implies that InputView should not be attached again after detached.
         updateWindowViewHeightJob.cancel()
+        todoStateCollectJob.cancel()
         popup.root.removeAllViews()
         broadcaster.clear()
         super.onDetachedFromWindow()

@@ -1,0 +1,93 @@
+# Rime schema
+# encoding: utf-8
+#
+# 文言诗句本地检索方案（MVP）
+# - 主 script_translator：挂载静态本地词表 wenyan_poem（整句拼音编码、主题词拼音编码、作者拼音编码），权重 2.0 优先出诗句候选。
+# - 次级 script_translator@pinyin_fallback：挂载 rime_ice 普通全拼词库，权重 0.8，未命中诗句/主题时提供普通全拼候选兜底，不阻塞输入。
+# - 纯本地规则检索，不具备 AI 语义理解能力。语料与许可见 wenyan_poem.dict.yaml 与 wenyan_poem_LICENSE.txt。
+
+schema:
+  schema_id: wenyan_poem
+  name: 文言诗句
+  version: "1.1"
+  author:
+    - Trime local MVP
+  description: |
+    本地古文/诗句/主题词检索（输入诗句拼音或主题拼音，点候选上屏）；无匹配回退普通全拼。
+
+switches:
+  - name: ascii_mode
+    reset: 0
+    states: [中, Ａ]
+
+engine:
+  processors:
+    - ascii_composer
+    - recognizer
+    - key_binder
+    - speller
+    - punctuator
+    - selector
+    - navigator
+    - express_editor
+  segmentors:
+    - ascii_segmentor
+    - matcher
+    - abc_segmentor
+    - punct_segmentor
+    - fallback_segmentor
+  translators:
+    - punct_translator
+    - script_translator
+    - script_translator@pinyin_fallback
+  filters:
+    - uniquifier
+
+menu:
+  page_size: 5
+
+speller:
+  alphabet: zyxwvutsrqponmlkjihgfedcba
+  delimiter: " '"
+  algebra:
+    - erase/^hm$/
+    - erase/^m$/
+    - erase/^n$/
+    - erase/^ng$/
+    - abbrev/^([a-z]).+$/$1/
+    - abbrev/^([zcs]h).+$/$1/
+    - derive/^([nl])ve$/$1ue/
+    - derive/^([jqxy])u/$1v/
+    - derive/^([nl])ue$/$1ve/
+    - derive/^([jqxy])v/$1u/
+    - derive/([zcs])h(a|e|i|u|ai|ei|an|en|ou|uo|ua|un|ui|uan|uai|uang|ang|eng|ong)$/h$1$2/
+    - derive/([zcs])h([aeiu])$/$1$2h/
+    - derive/^([wghk])ai$/$1ia/
+
+translator:
+  dictionary: wenyan_poem
+  enable_user_dict: false
+  enable_sentence: false
+  enable_word_completion: true
+  initial_quality: 2.0
+  preedit_format:
+    - xform/([jqxy])v/$1u/
+  comment_format:
+    - xform/.*/诗句/
+
+pinyin_fallback:
+  dictionary: rime_ice
+  enable_user_dict: false
+  enable_word_completion: true
+  initial_quality: 0.8
+  preedit_format:
+    - xform/([jqxy])v/$1u/
+
+punctuator:
+  import_preset: symbols
+
+key_binder:
+  import_preset: default
+
+recognizer:
+  import_preset: default

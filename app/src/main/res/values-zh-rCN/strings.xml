@@ -250,4 +250,37 @@
     <string name="word_segment">分词</string>
     <string name="star_success">收藏成功</string>
     <string name="ignore_system_gesture_insets">忽略系统手势边衬区</string>
+    <string name="kimi_settings">Kimi 速设</string>
+    <string name="kimi_api_key">Kimi API Key</string>
+    <string name="kimi_base_url">Kimi Base URL</string>
+    <string name="kimi_model">Kimi 模型 ID</string>
+    <string name="kimi_config_status">生效端点与模型</string>
+    <string name="kimi_key_status_format">密钥：%1$s（点击修改；Android Keystore 加密存储）</string>
+    <string name="kimi_endpoint_status_format">端点：%1$s\n每次请求显式传 model：%2$s</string>
+    <string name="kimi_api_key_dialog_hint">粘贴 API Key</string>
+    <string name="kimi_api_key_dialog_message">输入框默认留空并以密码掩码显示。点击确定加密保存；清除按钮可删除已存密钥。</string>
+    <string name="kimi_clear_key">清除</string>
+    <string name="kimi_save_failed">密钥保存失败</string>
+    <string name="obsidian_settings">Obsidian / 待办</string>
+    <string name="obsidian_vault_tree">Obsidian Vault 目录（SAF 授权）</string>
+    <string name="obsidian_vault_empty_summary">未选择。点击后通过系统目录选择器授权一个 Vault 目录。</string>
+    <string name="obsidian_inbox_file">待办 Inbox 相对路径</string>
+    <string name="obsidian_daily_file">日记文件相对路径</string>
+    <string name="obsidian_path_summary_format">路径：%1$s · 目标示例：%2$s</string>
+    <string name="obsidian_path_dialog_hint">Vault 内相对路径（/ 分隔子目录），日期占位 YYYY、MM、DD；禁止绝对路径、反斜杠、.. 与不安全字符</string>
+    <string name="obsidian_marquee_show_status">跑马灯：显示状态信息</string>
+    <string name="obsidian_marquee_show_open">跑马灯：显示未完成待办摘要</string>
+    <string name="obsidian_marquee_show_done">跑马灯：显示已完成待办摘要</string>
+    <string name="toolbar_show_polish">工具栏：显示「润色」按钮</string>
+    <string name="toolbar_show_clipboard">工具栏：显示「剪贴板」按钮</string>
+    <string name="obsidian_auth_status">SAF 持久授权状态</string>
+    <string name="obsidian_auth_none_summary">尚未选择 Vault</string>
+    <string name="obsidian_auth_flags_summary">持久权限：读 %1$s / 写 %2$s</string>
+    <string name="voice_settings">语音 / 语音识别</string>
+    <string name="voice_language">识别语言</string>
+    <string name="voice_language_zh_en">中文+英文</string>
+    <string name="voice_language_zh">仅中文</string>
+    <string name="voice_language_en">仅英文</string>
+    <string name="voice_request_summary">实际请求参数</string>
+    <string name="voice_request_summary_format">EXTRA_LANGUAGE=%1$s · EXTRA_LANGUAGE_PREFERENCES=%2$s（实际支持的语言由设备识别服务决定）</string>
 </resources>

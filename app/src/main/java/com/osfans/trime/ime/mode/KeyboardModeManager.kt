@@ -10,6 +10,7 @@ import com.osfans.trime.daemon.RimeSession
 import com.osfans.trime.ime.broadcast.InputBroadcastReceiver
 import com.osfans.trime.ime.core.TrimeInputMethodService
 import com.osfans.trime.ime.keyboard.KeyboardWindow
+import com.osfans.trime.ime.keyboard.TextSelectionMode
 import com.osfans.trime.ime.window.BoardWindow
 import com.osfans.trime.ime.window.BoardWindowManager
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +36,7 @@ class KeyboardModeManager(override val di: DI) :
     private var asciiModeBeforeCode: Boolean? = null
 
     fun switchTo(mode: KeyboardMode) {
+        if (mode != KeyboardMode.TYPING) TextSelectionMode.exit()
         val previous = stateMachine.currentMode.value
         val window = windowFor(mode)
         if (!stateMachine.switchTo(mode) && windowManager.isAttached(window)) {

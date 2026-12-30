@@ -1,0 +1,588 @@
+# Rime dictionary
+# encoding: utf-8
+#
+# 文言诗句本地检索词表（wenyan_poem）——本地规则检索 MVP，非 AI 语义理解。
+#
+# 语料来源与许可：
+# - 原文：唐诗、宋词与先秦至宋代文言名篇中的通行名句（《全唐诗》《宋词三百首》《论语》《岳阳楼记》《醉翁亭记》等公版典籍），
+#   原作者均逝世逾千年，原文文本属公有领域（Public Domain，著作财产权已过保护期）。
+# - 整理、拼音编码与主题标签：本项目编写，以 CC0 1.0 Universal（公有领域贡献，https://creativecommons.org/publicdomain/zero/1.0/）许可发布，可自由使用、修改与再分发。
+# - 拼音生成：由本仓库 cn_dicts/8105.dict.yaml 与 cn_dicts/base.dict.yaml 提取，并对古诗多音字显式人工复核（本地脚本 gen_wenyan_corpus.py）。
+#
+# 数量：名句 144 条（唯一文本）；词典总行数 565 行（整句拼音编码 144 行；另有主题词拼音编码与作者拼音编码行，同一文本同一编码只保留一行，编码权重分别为 100/85/70）。
+# 检索规则：
+#   1) 整句拼音：编码为逐字无声调拼音（空格分隔），例如 `jutouwangmingyue` 命中 `举头望明月`（权重 100）。
+#   2) 主题词拼音：每个名句挂 2-3 个主题词（如 明月 ming yue、思乡 si xiang、山水 shan shui、友情 you qing、爱国 ai guo），主题编码权重 85；同主题多名句作为重码候选并列，可翻页选择。
+#   3) 作者拼音：如 `libai` 命中李白名句（权重 70）。
+#   4) 回退普通全拼：wenyan_poem.schema.yaml 同时挂 script_translator 使用 rime_ice 词库；未命中诗句/主题时由普通全拼候选兜底，不阻塞输入。
+#   本文件为静态本地词表，不联网、不采集个人信息，不具备大模型语义理解能力。
+---
+name: wenyan_poem
+version: "2026-12-30"
+sort: by_weight
+...
+先天下之忧而忧	ai guo	85
+后天下之乐而乐	ai guo	85
+国破山河在	ai guo	85
+城春草木深	ai guo	85
+家书抵万金	ai guo	85
+恨别鸟惊心	ai guo	85
+感时花溅泪	ai guo	85
+白日放歌须纵酒	ai guo	85
+愿君多采撷	ai qing	85
+此物最相思	ai qing	85
+红豆生南国	ai qing	85
+把酒话桑麻	ba jiu hua sang ma	100
+把酒问青天	ba jiu wen qing tian	100
+一岁一枯荣	bai ju yi	70
+同是天涯沦落人	bai ju yi	70
+春风吹又生	bai ju yi	70
+相逢何必曾相识	bai ju yi	70
+离离原上草	bai ju yi	70
+野火烧不尽	bai ju yi	70
+百年多病独登台	bai nian duo bing du deng tai	100
+白日放歌须纵酒	bai ri fang ge xu zong jiu	100
+白日依山尽	bai ri yi shan jin	100
+北风卷地白草折	bei feng juan de bai cao zhe	100
+一片孤城万仞山	bian sai	85
+万里长征人未还	bian sai	85
+不教胡马度阴山	bian sai	85
+北风卷地白草折	bian sai	85
+千里黄云白日曛	bian sai	85
+大漠孤烟直	bian sai	85
+忽如一夜春风来	bian sai	85
+春风不度玉门关	bian sai	85
+秦时明月汉时关	bian sai	85
+羌笛何须怨杨柳	bian sai	85
+西出阳关无故人	bian sai	85
+长河落日圆	bian sai	85
+雪上空留马行处	bian sai	85
+黄河远上白云间	bian sai	85
+波撼岳阳城	bo han yue yang cheng	100
+不及汪伦送我情	bu ji wang lun song wo qing	100
+不教胡马度阴山	bu jiao hu ma du yin shan	100
+不尽长江滚滚来	bu jin chang jiang gun gun lai	100
+不识庐山真面目	bu shi lu shan zhen mian mu	100
+北风卷地白草折	cen shen	70
+千树万树梨花开	cen shen	70
+山回路转不见君	cen shen	70
+忽如一夜春风来	cen shen	70
+雪上空留马行处	cen shen	70
+长河落日圆	chang he luo ri yuan	100
+不尽长江滚滚来	chang jiang	85
+两岸猿声啼不住	chang jiang	85
+千里江陵一日还	chang jiang	85
+唯见长江天际流	chang jiang	85
+大江东去浪淘尽	chang jiang	85
+天门中断楚江开	chang jiang	85
+孤帆远影碧空尽	chang jiang	85
+朝辞白帝彩云间	chang jiang	85
+轻舟已过万重山	chang jiang	85
+城春草木深	cheng chun cao mu shen	100
+城阙辅三秦	cheng que fu san qin	100
+迟日江山丽	chi ri jiang shan li	100
+处处闻啼鸟	chu chu wen ti niao	100
+窗含西岭千秋雪	chuang han xi ling qian qiu xue	100
+床前明月光	chuang qian ming yue guang	100
+春风不度玉门关	chun feng bu du yu men guan	100
+春风吹又生	chun feng chui you sheng	100
+春风花草香	chun feng hua cao xiang	100
+春江水暖鸭先知	chun jiang shui nuan ya xian zhi	100
+春来发几枝	chun lai fa ji zhi	100
+春眠不觉晓	chun mian bu jue xiao	100
+一行白鹭上青天	chun tian	85
+两个黄鹂鸣翠柳	chun tian	85
+千树万树梨花开	chun tian	85
+城春草木深	chun tian	85
+处处闻啼鸟	chun tian	85
+夜来风雨声	chun tian	85
+夜静春山空	chun tian	85
+好雨知时节	chun tian	85
+感时花溅泪	chun tian	85
+时鸣春涧中	chun tian	85
+春来发几枝	chun tian	85
+春江水暖鸭先知	chun tian	85
+春眠不觉晓	chun tian	85
+春风不度玉门关	chun tian	85
+春风吹又生	chun tian	85
+春风花草香	chun tian	85
+泥融飞燕子	chun tian	85
+润物细无声	chun tian	85
+渭城朝雨浥轻尘	chun tian	85
+烟花三月下扬州	chun tian	85
+离离原上草	chun tian	85
+竹外桃花三两枝	chun tian	85
+花落知多少	chun tian	85
+迟日江山丽	chun tian	85
+随意春芳歇	chun tian	85
+随风潜入夜	chun tian	85
+青春作伴好还乡	chun tian	85
+此物最相思	ci wu zui xiang si	100
+大江东去浪淘尽	da jiang dong qu lang tao jin	100
+大漠孤烟直	da mo gu yan zhi	100
+但愿人长久	dan yuan ren chang jiu	100
+淡妆浓抹总相宜	dan zhuang nong mo zong xiang yi	100
+低头思故乡	di tou si gu xiang	100
+一行白鹭上青天	du fu	70
+一览众山小	du fu	70
+万里悲秋常作客	du fu	70
+不尽长江滚滚来	du fu	70
+两个黄鹂鸣翠柳	du fu	70
+会当凌绝顶	du fu	70
+国破山河在	du fu	70
+城春草木深	du fu	70
+好雨知时节	du fu	70
+家书抵万金	du fu	70
+恨别鸟惊心	du fu	70
+感时花溅泪	du fu	70
+无边落木萧萧下	du fu	70
+春风花草香	du fu	70
+泥融飞燕子	du fu	70
+润物细无声	du fu	70
+白日放歌须纵酒	du fu	70
+百年多病独登台	du fu	70
+窗含西岭千秋雪	du fu	70
+迟日江山丽	du fu	70
+门泊东吴万里船	du fu	70
+随风潜入夜	du fu	70
+青春作伴好还乡	du fu	70
+独在异乡为异客	du zai yi xiang wei yi ke	100
+先天下之忧而忧	fan zhong yan	70
+后天下之乐而乐	fan zhong yan	70
+飞流直下三千尺	fei liu zhi xia san qian chi	100
+感时花溅泪	gan shi hua jian lei	100
+千里黄云白日曛	gao shi	70
+天下谁人不识君	gao shi	70
+莫愁前路无知己	gao shi	70
+更上一层楼	geng shang yi ceng lou	100
+孤帆一片日边来	gu fan yi pian ri bian lai	100
+孤帆远影碧空尽	gu fan yuan ying bi kong jin	100
+故人西辞黄鹤楼	gu ren xi ci huang he lou	100
+低头思故乡	gu xiang	85
+每逢佳节倍思亲	gu xiang	85
+洛阳亲友如相问	gu xiang	85
+青春作伴好还乡	gu xiang	85
+国破山河在	guo po shan he zai	100
+海内存知己	hai nei cun zhi ji	100
+寒雨连江夜入吴	han yu lian jiang ye ru wu	100
+好雨知时节	hao yu zhi shi jie	100
+恨别鸟惊心	hen bie niao jing xin	100
+横看成岭侧成峰	heng kan cheng ling ce cheng feng	100
+红豆生南国	hong dou sheng nan guo	100
+后天下之乐而乐	hou tian xia zhi le er le	100
+忽如一夜春风来	hu ru yi ye chun feng lai	100
+花落知多少	hua luo zhi duo shao	100
+长河落日圆	huang he	85
+黄河远上白云间	huang he	85
+黄河远上白云间	huang he yuan shang bai yun jian	100
+会当凌绝顶	hui dang ling jue ding	100
+己所不欲勿施于人	ji suo bu yu wu shi yu ren	100
+家书抵万金	jia shu di wan jin	100
+江枫渔火对愁眠	jiang feng yu huo dui chou mian	100
+江清月近人	jiang qing yue jin ren	100
+劝君更尽一杯酒	jiu	85
+把酒话桑麻	jiu	85
+把酒问青天	jiu	85
+白日放歌须纵酒	jiu	85
+醉翁之意不在酒	jiu	85
+举头望明月	ju tou wang ming yue	100
+开轩面场圃	kai xuan mian chang pu	100
+空山新雨后	kong shan xin yu hou	100
+三人行必有我师	kong zi	70
+学而不思则罔	kong zi	70
+己所不欲勿施于人	kong zi	70
+思而不学则殆	kong zi	70
+温故而知新	kong zi	70
+知者不惑仁者不忧	kong zi	70
+不及汪伦送我情	li bai	70
+两岸猿声啼不住	li bai	70
+两岸青山相对出	li bai	70
+举头望明月	li bai	70
+低头思故乡	li bai	70
+千里江陵一日还	li bai	70
+唯见长江天际流	li bai	70
+天门中断楚江开	li bai	70
+孤帆一片日边来	li bai	70
+孤帆远影碧空尽	li bai	70
+床前明月光	li bai	70
+故人西辞黄鹤楼	li bai	70
+日照香炉生紫烟	li bai	70
+朝辞白帝彩云间	li bai	70
+李白乘舟将欲行	li bai	70
+桃花潭水深千尺	li bai	70
+烟花三月下扬州	li bai	70
+疑是地上霜	li bai	70
+疑是银河落九天	li bai	70
+相看两不厌	li bai	70
+轻舟已过万重山	li bai	70
+遥看瀑布挂前川	li bai	70
+飞流直下三千尺	li bai	70
+李白乘舟将欲行	li bai cheng zhou jiang yu xing	100
+万里长征人未还	li bie	85
+人有悲欢离合	li bie	85
+劝君更尽一杯酒	li bie	85
+千里黄云白日曛	li bie	85
+同是天涯沦落人	li bie	85
+唯见长江天际流	li bie	85
+城阙辅三秦	li bie	85
+天下谁人不识君	li bie	85
+天涯若比邻	li bie	85
+孤帆远影碧空尽	li bie	85
+寒雨连江夜入吴	li bie	85
+山回路转不见君	li bie	85
+平明送客楚山孤	li bie	85
+恨别鸟惊心	li bie	85
+故人西辞黄鹤楼	li bie	85
+李白乘舟将欲行	li bie	85
+洛阳亲友如相问	li bie	85
+海内存知己	li bie	85
+渭城朝雨浥轻尘	li bie	85
+烟花三月下扬州	li bie	85
+独在异乡为异客	li bie	85
+离离原上草	li bie	85
+移舟泊烟渚	li bie	85
+羌笛何须怨杨柳	li bie	85
+莫愁前路无知己	li bie	85
+西出阳关无故人	li bie	85
+雪上空留马行处	li bie	85
+离离原上草	li li yuan shang cao	100
+一览众山小	li zhi	85
+三人行必有我师	li zhi	85
+会当凌绝顶	li zhi	85
+学而不思则罔	li zhi	85
+思而不学则殆	li zhi	85
+春风吹又生	li zhi	85
+更上一层楼	li zhi	85
+欲济无舟楫	li zhi	85
+欲穷千里目	li zhi	85
+温故而知新	li zhi	85
+知者不惑仁者不忧	li zhi	85
+莫愁前路无知己	li zhi	85
+野火烧不尽	li zhi	85
+两岸青山相对出	liang an qing shan xiang dui chu	100
+两岸猿声啼不住	liang an yuan sheng ti bu zhu	100
+两个黄鹂鸣翠柳	liang ge huang li ming cui liu	100
+洛阳亲友如相问	luo yang qin you ru xiang wen	100
+绿树村边合	lv shu cun bian he	100
+每逢佳节倍思亲	mei feng jia jie bei si qin	100
+门泊东吴万里船	men bo dong wu wan li chuan	100
+处处闻啼鸟	meng hao ran	70
+夜来风雨声	meng hao ran	70
+开轩面场圃	meng hao ran	70
+把酒话桑麻	meng hao ran	70
+日暮客愁新	meng hao ran	70
+春眠不觉晓	meng hao ran	70
+欲济无舟楫	meng hao ran	70
+气蒸云梦泽	meng hao ran	70
+江清月近人	meng hao ran	70
+波撼岳阳城	meng hao ran	70
+移舟泊烟渚	meng hao ran	70
+绿树村边合	meng hao ran	70
+花落知多少	meng hao ran	70
+野旷天低树	meng hao ran	70
+青山郭外斜	meng hao ran	70
+举头望明月	ming yue	85
+千里共婵娟	ming yue	85
+床前明月光	ming yue	85
+把酒问青天	ming yue	85
+明月几时有	ming yue	85
+明月松间照	ming yue	85
+月出惊山鸟	ming yue	85
+月有阴晴圆缺	ming yue	85
+江清月近人	ming yue	85
+疑是地上霜	ming yue	85
+秦时明月汉时关	ming yue	85
+明月几时有	ming yue ji shi you	100
+明月松间照	ming yue song jian zhao	100
+莫愁前路无知己	mo chou qian lu wu zhi ji	100
+泥融飞燕子	ni rong fei yan zi	100
+山水之乐得之心	ou yang xiu	70
+醉翁之意不在酒	ou yang xiu	70
+平明送客楚山孤	ping ming song ke chu shan gu	100
+气蒸云梦泽	qi zheng yun meng ze	100
+千里共婵娟	qian li gong chan juan	100
+千里黄云白日曛	qian li huang yun bai ri xun	100
+千里江陵一日还	qian li jiang ling yi ri huan	100
+千树万树梨花开	qian shu wan shu li hua kai	100
+羌笛何须怨杨柳	qiang di he xu yuan yang liu	100
+秦时明月汉时关	qin shi ming yue han shi guan	100
+青春作伴好还乡	qing chun zuo ban hao huan xiang	100
+清泉石上流	qing quan shi shang liu	100
+青山郭外斜	qing shan guo wai xie	100
+轻舟已过万重山	qing zhou yi guo wan chong shan	100
+万里悲秋常作客	qiu tian	85
+不尽长江滚滚来	qiu tian	85
+人闲桂花落	qiu tian	85
+无边落木萧萧下	qiu tian	85
+明月松间照	qiu tian	85
+月落乌啼霜满天	qiu tian	85
+百年多病独登台	qiu tian	85
+空山新雨后	qiu tian	85
+劝君更尽一杯酒	quan jun geng jin yi bei jiu	100
+人闲桂花落	ren xian gui hua luo	100
+人有悲欢离合	ren you bei huan li he	100
+日暮客愁新	ri mu ke chou xin	100
+日照香炉生紫烟	ri zhao xiang lu sheng zi yan	100
+润物细无声	run wu xi wu sheng	100
+三人行必有我师	san ren xing bi you wo shi	100
+山回路转不见君	shan hui lu zhuan bu jian jun	100
+一片孤城万仞山	shan shui	85
+一行白鹭上青天	shan shui	85
+一览众山小	shan shui	85
+不识庐山真面目	shan shui	85
+两岸猿声啼不住	shan shui	85
+两岸青山相对出	shan shui	85
+人闲桂花落	shan shui	85
+会当凌绝顶	shan shui	85
+千里江陵一日还	shan shui	85
+只缘身在此山中	shan shui	85
+坐看云起时	shan shui	85
+夜静春山空	shan shui	85
+大漠孤烟直	shan shui	85
+天门中断楚江开	shan shui	85
+孤帆一片日边来	shan shui	85
+山水之乐得之心	shan shui	85
+无边落木萧萧下	shan shui	85
+日照香炉生紫烟	shan shui	85
+时鸣春涧中	shan shui	85
+明月松间照	shan shui	85
+春江水暖鸭先知	shan shui	85
+月出惊山鸟	shan shui	85
+朝辞白帝彩云间	shan shui	85
+桃花潭水深千尺	shan shui	85
+横看成岭侧成峰	shan shui	85
+欲把西湖比西子	shan shui	85
+气蒸云梦泽	shan shui	85
+水光潋滟晴方好	shan shui	85
+江清月近人	shan shui	85
+波撼岳阳城	shan shui	85
+淡妆浓抹总相宜	shan shui	85
+清泉石上流	shan shui	85
+疑是银河落九天	shan shui	85
+白日依山尽	shan shui	85
+相看两不厌	shan shui	85
+空山新雨后	shan shui	85
+窗含西岭千秋雪	shan shui	85
+竹喧归浣女	shan shui	85
+绿树村边合	shan shui	85
+行到水穷处	shan shui	85
+轻舟已过万重山	shan shui	85
+远近高低各不同	shan shui	85
+迟日江山丽	shan shui	85
+遥看瀑布挂前川	shan shui	85
+醉翁之意不在酒	shan shui	85
+野旷天低树	shan shui	85
+门泊东吴万里船	shan shui	85
+青山郭外斜	shan shui	85
+飞流直下三千尺	shan shui	85
+黄河远上白云间	shan shui	85
+山水之乐得之心	shan shui zhi le de zhi xin	100
+一岁一枯荣	shi guang	85
+不尽长江滚滚来	shi guang	85
+大江东去浪淘尽	shi guang	85
+花落知多少	shi guang	85
+时鸣春涧中	shi ming chun jian zhong	100
+水光潋滟晴方好	shui guang lian yan qing fang hao	100
+思而不学则殆	si er bu xue ze dai	100
+万里悲秋常作客	si xiang	85
+举头望明月	si xiang	85
+低头思故乡	si xiang	85
+夜半钟声到客船	si xiang	85
+家书抵万金	si xiang	85
+日暮客愁新	si xiang	85
+每逢佳节倍思亲	si xiang	85
+江枫渔火对愁眠	si xiang	85
+独在异乡为异客	si xiang	85
+百年多病独登台	si xiang	85
+移舟泊烟渚	si xiang	85
+遥知兄弟登高处	si xiang	85
+青春作伴好还乡	si xiang	85
+不识庐山真面目	su shi	70
+人有悲欢离合	su shi	70
+但愿人长久	su shi	70
+千里共婵娟	su shi	70
+只缘身在此山中	su shi	70
+大江东去浪淘尽	su shi	70
+把酒问青天	su shi	70
+明月几时有	su shi	70
+春江水暖鸭先知	su shi	70
+月有阴晴圆缺	su shi	70
+横看成岭侧成峰	su shi	70
+欲把西湖比西子	su shi	70
+水光潋滟晴方好	su shi	70
+淡妆浓抹总相宜	su shi	70
+竹外桃花三两枝	su shi	70
+远近高低各不同	su shi	70
+随风潜入夜	sui feng qian ru ye	100
+随意春芳歇	sui yi chun fang xie	100
+桃花潭水深千尺	tao hua tan shui shen qian chi	100
+天门中断楚江开	tian men zhong duan chu jiang kai	100
+天下谁人不识君	tian xia shei ren bu shi jun	100
+天涯若比邻	tian ya ruo bi lin	100
+开轩面场圃	tian yuan	85
+把酒话桑麻	tian yuan	85
+竹喧归浣女	tian yuan	85
+绿树村边合	tian yuan	85
+青山郭外斜	tian yuan	85
+同是天涯沦落人	tong shi tian ya lun luo ren	100
+万里悲秋常作客	wan li bei qiu chang zuo ke	100
+万里长征人未还	wan li chang zheng ren wei huan	100
+城阙辅三秦	wang bo	70
+天涯若比邻	wang bo	70
+海内存知己	wang bo	70
+一片冰心在玉壶	wang chang ling	70
+万里长征人未还	wang chang ling	70
+不教胡马度阴山	wang chang ling	70
+寒雨连江夜入吴	wang chang ling	70
+平明送客楚山孤	wang chang ling	70
+洛阳亲友如相问	wang chang ling	70
+秦时明月汉时关	wang chang ling	70
+人闲桂花落	wang wei	70
+劝君更尽一杯酒	wang wei	70
+坐看云起时	wang wei	70
+夜静春山空	wang wei	70
+大漠孤烟直	wang wei	70
+愿君多采撷	wang wei	70
+时鸣春涧中	wang wei	70
+明月松间照	wang wei	70
+春来发几枝	wang wei	70
+月出惊山鸟	wang wei	70
+此物最相思	wang wei	70
+每逢佳节倍思亲	wang wei	70
+清泉石上流	wang wei	70
+渭城朝雨浥轻尘	wang wei	70
+独在异乡为异客	wang wei	70
+空山新雨后	wang wei	70
+竹喧归浣女	wang wei	70
+红豆生南国	wang wei	70
+行到水穷处	wang wei	70
+西出阳关无故人	wang wei	70
+遥知兄弟登高处	wang wei	70
+长河落日圆	wang wei	70
+随意春芳歇	wang wei	70
+一片孤城万仞山	wang zhi huan	70
+春风不度玉门关	wang zhi huan	70
+更上一层楼	wang zhi huan	70
+欲穷千里目	wang zhi huan	70
+白日依山尽	wang zhi huan	70
+羌笛何须怨杨柳	wang zhi huan	70
+黄河远上白云间	wang zhi huan	70
+渭城朝雨浥轻尘	wei cheng zhao yu yi qing chen	100
+唯见长江天际流	wei jian chang jiang tian ji liu	100
+温故而知新	wen gu er zhi xin	100
+无边落木萧萧下	wu bian luo mu xiao xiao xia	100
+西出阳关无故人	xi chu yang guan wu gu ren	100
+先天下之忧而忧	xian tian xia zhi you er you	100
+相逢何必曾相识	xiang feng he bi ceng xiang shi	100
+相看两不厌	xiang kan liang bu yan	100
+但愿人长久	xiang si	85
+千里共婵娟	xiang si	85
+愿君多采撷	xiang si	85
+春来发几枝	xiang si	85
+此物最相思	xiang si	85
+红豆生南国	xiang si	85
+行到水穷处	xing dao shui qiong chu	100
+北风卷地白草折	xue	85
+千树万树梨花开	xue	85
+忽如一夜春风来	xue	85
+窗含西岭千秋雪	xue	85
+雪上空留马行处	xue	85
+学而不思则罔	xue er bu si ze wang	100
+雪上空留马行处	xue shang kong liu ma xing chu	100
+烟花三月下扬州	yan hua san yue xia yang zhou	100
+遥看瀑布挂前川	yao kan pu bu gua qian chuan	100
+遥知兄弟登高处	yao zhi xiong di deng gao chu	100
+夜半钟声到客船	ye ban zhong sheng dao ke chuan	100
+野火烧不尽	ye huo shao bu jin	100
+夜静春山空	ye jing chun shan kong	100
+野旷天低树	ye kuang tian di shu	100
+夜来风雨声	ye lai feng yu sheng	100
+一行白鹭上青天	yi hang bai lu shang qing tian	100
+一览众山小	yi lan zhong shan xiao	100
+一片冰心在玉壶	yi pian bing xin zai yu hu	100
+一片孤城万仞山	yi pian gu cheng wan ren shan	100
+疑是地上霜	yi shi di shang shuang	100
+疑是银河落九天	yi shi yin he luo jiu tian	100
+一岁一枯荣	yi sui yi ku rong	100
+移舟泊烟渚	yi zhou bo yan zhu	100
+一片冰心在玉壶	you qing	85
+不及汪伦送我情	you qing	85
+但愿人长久	you qing	85
+劝君更尽一杯酒	you qing	85
+同是天涯沦落人	you qing	85
+天下谁人不识君	you qing	85
+天涯若比邻	you qing	85
+山回路转不见君	you qing	85
+把酒话桑麻	you qing	85
+故人西辞黄鹤楼	you qing	85
+李白乘舟将欲行	you qing	85
+桃花潭水深千尺	you qing	85
+洛阳亲友如相问	you qing	85
+海内存知己	you qing	85
+相逢何必曾相识	you qing	85
+莫愁前路无知己	you qing	85
+西出阳关无故人	you qing	85
+遥知兄弟登高处	you qing	85
+欲把西湖比西子	yu ba xi hu bi xi zi	100
+欲济无舟楫	yu ji wu zhou ji	100
+欲穷千里目	yu qiong qian li mu	100
+远近高低各不同	yuan jin gao di ge bu tong	100
+愿君多采撷	yuan jun duo cai xie	100
+月出惊山鸟	yue chu jing shan niao	100
+月落乌啼霜满天	yue luo wu ti shuang man tian	100
+举头望明月	yue ye	85
+夜半钟声到客船	yue ye	85
+夜静春山空	yue ye	85
+床前明月光	yue ye	85
+把酒问青天	yue ye	85
+明月几时有	yue ye	85
+月出惊山鸟	yue ye	85
+月落乌啼霜满天	yue ye	85
+江枫渔火对愁眠	yue ye	85
+江清月近人	yue ye	85
+疑是地上霜	yue ye	85
+野旷天低树	yue ye	85
+随风潜入夜	yue ye	85
+月有阴晴圆缺	yue you yin qing yuan que	100
+夜半钟声到客船	zhang ji	70
+月落乌啼霜满天	zhang ji	70
+江枫渔火对愁眠	zhang ji	70
+朝辞白帝彩云间	zhao ci bai di cai yun jian	100
+一岁一枯荣	zhe li	85
+一片冰心在玉壶	zhe li	85
+一览众山小	zhe li	85
+三人行必有我师	zhe li	85
+不识庐山真面目	zhe li	85
+人有悲欢离合	zhe li	85
+先天下之忧而忧	zhe li	85
+只缘身在此山中	zhe li	85
+后天下之乐而乐	zhe li	85
+坐看云起时	zhe li	85
+学而不思则罔	zhe li	85
+山水之乐得之心	zhe li	85
+己所不欲勿施于人	zhe li	85
+思而不学则殆	zhe li	85
+春江水暖鸭先知	zhe li	85
+更上一层楼	zhe li	85
+月有阴晴圆缺	zhe li	85
+横看成岭侧成峰	zhe li	85
+欲济无舟楫	zhe li	85
+欲穷千里目	zhe li	85
+海内存知己	zhe li	85
+润物细无声	zhe li	85
+温故而知新	zhe li	85
+白日依山尽	zhe li	85
+相看两不厌	zhe li	85
+知者不惑仁者不忧	zhe li	85
+行到水穷处	zhe li	85
+远近高低各不同	zhe li	85
+醉翁之意不在酒	zhe li	85
+随意春芳歇	zhe li	85
+只缘身在此山中	zhi yuan shen zai ci shan zhong	100
+知者不惑仁者不忧	zhi zhe bu huo ren zhe bu you	100
+竹外桃花三两枝	zhu wai tao hua san liang zhi	100
+竹喧归浣女	zhu xuan gui huan nv	100
+会当凌绝顶	zhuang zhi	85
+白日放歌须纵酒	zhuang zhi	85
+醉翁之意不在酒	zui weng zhi yi bu zai jiu	100
+坐看云起时	zuo kan yun qi shi	100

@@ -64,6 +64,8 @@ object AppUtils {
 
     fun launchMainToKeyboard(context: Context) = launchMainToDest(context, NavigationRoute.VirtualKeyboard)
 
+    fun launchMainToObsidian(context: Context) = launchMainToDest(context, NavigationRoute.Obsidian)
+
     fun launchLogActivity(context: Context) {
         context.startActivity<LogActivity>()
     }
