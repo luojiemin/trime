@@ -58,7 +58,7 @@ class KeyboardRepeatAndSendYamlTest :
                     val spaceLine = b.lines().first { it.contains("click: space") }
                     spaceLine.contains("label_symbol: ic@microphone") shouldBe true
                     spaceLine.contains("key_text_offset_y: 0") shouldBe true
-                    spaceLine.contains("long_click: Ime_mode_voice") shouldBe true
+                    spaceLine.contains("long_click: Space_hold_voice") shouldBe true
 
                     val retLine = b.lines().first { it.contains("click: Return") }
                     retLine.contains("long_click: Editor_send") shouldBe true

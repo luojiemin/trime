@@ -974,6 +974,7 @@ preset_keys:
   Ime_mode_typing: {label: 打字, command: ime_mode, option: typing}
   Ime_mode_code: {label: 代码, command: ime_mode, option: code}
   Ime_mode_voice: {label: 语音, command: ime_mode, option: voice}
+  Space_hold_voice: {label: 语音, command: space_hold_voice}
   Ime_mode_todo: {label: 待办, command: ime_mode, option: todo}
   Ob_save_todo: {label: 存待办, command: ob_action, option: todo}
   Insert_time: {label: 时间, command: insert_time}
@@ -1131,7 +1132,7 @@ preset_keyboards:
       - {click: BackSpace, width: 15, long_click: Escape, repeatable: false}
       - {click: Keyboard_symbols, long_click: Keyboard_number, width: 10}
       - {click: Mode_switch, long_click: Menu, width: 10}
-      - {click: space, long_click: Ime_mode_voice, width: 24, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
+      - {click: space, long_click: Space_hold_voice, width: 24, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
       - {click: ';', long_click: ':', width: 8}
       - {click: ',', long_click: '<', width: 8}
       - {click: '.', long_click: '>', width: 8}
@@ -1224,7 +1225,7 @@ preset_keyboards:
     - {click: Mode_switch, long_click: Menu, width: 15}
     - {click: Keyboard_symbols, long_click: Keyboard_number}
     - {click: ',', long_click: '<'}
-    - {click: space, long_click: Ime_mode_voice, width: 30, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
+    - {click: space, long_click: Space_hold_voice, width: 30, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
     - {click: '.', long_click: '>'}
     - {click: '/', long_click: '?'}
     - {click: Return, composing: Return1, long_click: Editor_send, width: 15}
@@ -1269,7 +1270,7 @@ preset_keyboards:
     - {click: Shift_L}
     - {click: Keyboard_symbols, long_click: Keyboard_number}
     - {click: Mode_switch, long_click: Menu}
-    - {click: space, long_click: Ime_mode_voice, width: 40, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
+    - {click: space, long_click: Space_hold_voice, width: 40, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
     - {click: BackSpace, width: 15, long_click: Escape, repeatable: false}
     - {click: Return, composing: Return1, long_click: Editor_send, width: 15}
   qwerty:
@@ -1322,7 +1323,7 @@ preset_keyboards:
     - {click: Mode_switch, long_click: Menu, width: 15}
     - {click: Keyboard_symbols, long_click: Keyboard_number}
     - {click: ',', long_click: '<'}
-    - {click: space, long_click: Ime_mode_voice, width: 30, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
+    - {click: space, long_click: Space_hold_voice, width: 30, label_symbol: ic@microphone, symbol_text_size: 10, key_symbol_offset_y: 3, key_text_offset_y: 0, hint: ""}
     - {click: '.', long_click: '>'}
     - {click: '/', long_click: '?'}
     - {click: Return, composing: Return1, long_click: Editor_send, width: 15}

@@ -171,6 +171,8 @@ class AppPrefs(
             const val SHOW_TOOLBAR_POLISH = "toolbar_show_polish"
             const val SHOW_TOOLBAR_CLIPBOARD = "toolbar_show_clipboard"
             const val SHOW_TOOLBAR_UNDO = "toolbar_show_undo"
+            const val HEIGHT_LEVEL = "keyboard_height_level"
+            const val VISUAL_STYLE = "keyboard_visual_style"
         }
 
         enum class LandscapeMode(override val stringRes: Int) : PreferenceDelegateEnum {
@@ -198,6 +200,8 @@ class AppPrefs(
         val showToolbarPolish = switch(R.string.toolbar_show_polish, SHOW_TOOLBAR_POLISH, false)
         val showToolbarClipboard = switch(R.string.toolbar_show_clipboard, SHOW_TOOLBAR_CLIPBOARD, true)
         val showToolbarUndo = switch(R.string.toolbar_show_undo, SHOW_TOOLBAR_UNDO, true)
+        val heightLevel = string(HEIGHT_LEVEL, com.osfans.trime.ime.keyboard.KeyboardVisualPolicy.DEFAULT_HEIGHT)
+        val visualStyle = string(VISUAL_STYLE, com.osfans.trime.ime.keyboard.KeyboardVisualPolicy.DEFAULT_STYLE)
 
         val soundOnKeyPress = switch(R.string.sound_on_keypress, SOUND_ON_KEYPRESS, false)
         val soundVolume = int(
@@ -512,10 +516,13 @@ class AppPrefs(
             const val ENGINE_SYSTEM = "system"
             const val ENGINE_SHERPA = "sherpa_local"
             const val DEFAULT_ENGINE = ENGINE_SYSTEM
+            const val AI_FORMAT = "voice_ai_format"
+            const val DEFAULT_AI_FORMAT = "light"
         }
 
         val language = string(LANGUAGE, DEFAULT_LANGUAGE)
         val engine = string(ENGINE, DEFAULT_ENGINE)
+        val aiFormat = string(AI_FORMAT, DEFAULT_AI_FORMAT)
     }
 
     class Advanced(

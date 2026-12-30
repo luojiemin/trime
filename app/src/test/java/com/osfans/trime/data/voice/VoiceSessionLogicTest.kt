@@ -158,8 +158,12 @@ class VoiceSessionLogicTest :
 
                 val yaml = File("src/main/assets/shared/trime.yaml").readText().replace("\r\n", "\n")
                 val def = yaml.substringAfter("\n  default:\n    name: 預設40鍵").substringBefore("\n  mini:")
-                def.contains("click: space, long_click: Ime_mode_voice, width: 24") shouldBe true
+                def.contains("click: space, long_click: Space_hold_voice, width: 24") shouldBe true
                 def.contains("label_symbol: ic@microphone") shouldBe true
+                val ctrl = File("src/main/java/com/osfans/trime/ime/voice/SpaceHoldVoiceController.kt").readText()
+                ctrl.contains("VoiceWindow") shouldBe false
+                ctrl.contains("KeyboardMode.VOICE") shouldBe false
+                ctrl.contains("attachWindow") shouldBe false
                 val tb = yaml.substringAfter("\ntool_bar:\n").substringBefore("\npreset_keyboards:\n")
                 tb.contains("Ime_mode_voice") shouldBe false
             }
@@ -211,10 +215,11 @@ class VoiceSessionLogicTest :
                 service.substringAfter("override fun onFinishInputView").substringBefore("fun finishCompositionForTextEdit").contains("onInputSessionEnded()") shouldBe true
             }
 
-            then("space long-press routes to voice mode and toolbar omits duplicate voice button") {
+            then("space long-press routes to in-place hold voice and toolbar omits duplicate voice button") {
                 val yaml = File("src/main/assets/shared/trime.yaml").readText().replace("\r\n", "\n")
                 val def = yaml.substringAfter("\n  default:\n    name: 預設40鍵").substringBefore("\n  mini:")
-                def.contains("long_click: Ime_mode_voice") shouldBe true
+                def.contains("long_click: Space_hold_voice") shouldBe true
+                def.contains("long_click: Ime_mode_voice") shouldBe false
                 val tb = yaml.substringAfter("\ntool_bar:\n").substringBefore("\npreset_keyboards:\n")
                 tb.contains("Ime_mode_voice") shouldBe false
             }

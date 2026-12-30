@@ -212,6 +212,7 @@ class CommonKeyboardActionListener(override val di: DI) : DIAware {
                     "insert_time" -> handleInsertTime(arg)
                     "editor_send" -> service.performEditorSendAction()
                     "input_undo" -> service.inputUndoRunner.undo()
+                    "space_hold_voice" -> service.spaceHoldVoice.onLongPressThresholdReached()
                     "ime_mode" -> KeyboardMode.fromWireName(arg)?.let { keyboardModeManager.switchTo(it) }
                     "kimi_ai" -> aiCardController.start(arg)
                     "ob_action" -> p4DispatchController.runOption(arg)

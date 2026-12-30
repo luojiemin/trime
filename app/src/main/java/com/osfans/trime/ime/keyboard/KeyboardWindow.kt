@@ -167,7 +167,7 @@ class KeyboardWindow(di: DI) :
         lastKeyboardId = target
 
         val config = selectKeyboardConfig(target)
-        val keyboard = activeKeyboard ?: Keyboard(context, theme, computeAllowedWidth(), config)
+        val keyboard = activeKeyboard ?: Keyboard(context, theme, computeAllowedWidth(), config, cleanEligible = target != "code")
         val view = currentKeyboardView ?: KeyboardView(context, theme, keyboard, popup, service, keyboardActionListener, enterKeyDisplay)
 
         if (activeKeyboard == null) {

@@ -43,6 +43,9 @@ class KeyView(
     private val deletedTextBuffer = ArrayDeque<String>()
 
     private var keyPressed = false
+    private var spaceHoldOverlay: String? = null
+    private val isSpaceHoldKey: Boolean
+        get() = key.getAction(KeyBehavior.LONG_CLICK)?.command == "space_hold_voice"
     override fun isPressed(): Boolean = keyPressed
 
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -85,12 +88,16 @@ class KeyView(
             setPressedState(true)
             key.getCode(KeyBehavior.CLICK).let { keyboardActionListener.onPress(it) }
             showPopupPreview()
+            if (isSpaceHoldKey) service.spaceHoldVoice.onSpaceDown(this)
         }
 
         onRelease = { behavior, isFromLongPress ->
             Timber.d("KeyView release: label=${key.getLabel()}, behavior=$behavior, fromLongPress=$isFromLongPress")
             if (isFromLongPress) {
-                if (hasPopup) {
+                if (isSpaceHoldKey) {
+                    service.spaceHoldVoice.onSpaceReleaseFromLongPress()
+                    setPressedState(false)
+                } else if (hasPopup) {
                     val triggerAction = PopupAction.TriggerAction(id)
                     popup.listener.onPopupAction(triggerAction)
                     triggerAction.outAction?.let { action ->
@@ -101,6 +108,13 @@ class KeyView(
                 } else if (isRepeatable && KeyRepeatDispatch.shouldDispatchOnRepeatRelease(behavior)) {
                     val repeatBehavior = KeyRepeatDispatch.repeatActionBehavior(key.repeatLongClick)
                     key.getAction(repeatBehavior)?.let { processKeyAction(it, repeatBehavior) }
+                }
+            } else if (isSpaceHoldKey) {
+                val allowSpace = service.spaceHoldVoice.onSpaceReleaseBeforeThreshold()
+                setPressedState(false)
+                dismissPopupPreview()
+                if (allowSpace && behavior == KeyBehavior.CLICK) {
+                    key.getAction(KeyBehavior.CLICK)?.let { processKeyAction(it, KeyBehavior.CLICK) }
                 }
             } else {
                 when (behavior) {
@@ -156,7 +170,11 @@ class KeyView(
         }
 
         onLongClick = {
-            if (key.popup.isNotEmpty()) {
+            if (isSpaceHoldKey) {
+                setPressedState(true)
+                service.spaceHoldVoice.onLongPressThresholdReached()
+                dismissPopupPreview()
+            } else if (key.popup.isNotEmpty()) {
                 dismissPopupPreview()
                 showPopupKeyboard()
             } else if (hasLongPress) {
@@ -169,16 +187,28 @@ class KeyView(
         }
 
         onMove = { x, y, isLongPress ->
+            if (isSpaceHoldKey) {
+                val slop = height * 0.35f
+                val outside = x < -slop || x > width + slop || y < -slop || y > height + slop
+                service.spaceHoldVoice.onSpaceMove(outside)
+            }
             if (isLongPress && hasPopup) {
                 popup.listener.onPopupAction(PopupAction.ChangeFocusAction(id, x, y))
             }
         }
 
         onCancel = {
+            if (isSpaceHoldKey) service.spaceHoldVoice.onSpaceMove(true)
             deletedTextBuffer.clear()
             setPressedState(false)
             dismissPopupPreview()
         }
+    }
+
+    fun setSpaceHoldOverlay(text: String?) {
+        spaceHoldOverlay = text
+        setPressedState(text != null)
+        invalidate()
     }
 
     fun setPressedState(pressed: Boolean) {
@@ -272,7 +302,7 @@ class KeyView(
 
         drawBackground(canvas, key)
 
-        val label = key.getLabel().let {
+        val label = (spaceHoldOverlay ?: key.getLabel()).let {
             if (it == "enter_labels") keyboardView.labelEnter else it
         }
 
@@ -310,7 +340,9 @@ class KeyView(
 
     private fun drawLabel(canvas: Canvas, label: String) {
         val textColor = key.getTextColor()
-        val textSize = sp(key.keyTextSize.takeIf { it > 0 } ?: if (label.length > 1 && !label.isIconFont) keyboardView.keyLongTextSize else keyboardView.keyTextSize)
+        val isLong = label.length > 1 && !label.isIconFont
+        val baseSize = key.keyTextSize.takeIf { it > 0 } ?: if (isLong) keyboardView.keyLongTextSize else keyboardView.keyTextSize
+        val textSize = sp(baseSize * KeyboardVisualPolicy.mainTextScale(keyboard.cleanVisual, isLong))
 
         if (label.isIconFont) {
             drawIcon(canvas, label, textSize.toInt(), textColor, key.keyTextOffsetX, key.keyTextOffsetY)
@@ -377,8 +409,9 @@ class KeyView(
         if (isTop && keyboardView.hideKeySymbol) return
         if (!isTop && keyboardView.hideKeyHint) return
 
-        val textColor = key.getSymbolColor()
-        val textSize = sp(key.symbolTextSize.takeIf { it > 0f } ?: keyboardView.symbolTextSize)
+        val rawColor = key.getSymbolColor()
+        val textColor = if (isTop && spaceHoldOverlay != null) key.getTextColor() else KeyboardVisualPolicy.auxHintColor(rawColor, keyboard.cleanVisual)
+        val textSize = sp((key.symbolTextSize.takeIf { it > 0f } ?: keyboardView.symbolTextSize) * KeyboardVisualPolicy.hintTextScale(keyboard.cleanVisual, text.isIconFont))
         val offsetX = if (isTop) key.keySymbolOffsetX else key.keyHintOffsetX
         val offsetY = if (isTop) key.keySymbolOffsetY else key.keyHintOffsetY
 

@@ -104,6 +104,8 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         prefs.keyboard.hideKeyHint,
         prefs.keyboard.hideInputBar,
         prefs.advanced.ignoreSystemGestureInsets,
+        prefs.keyboard.heightLevel,
+        prefs.keyboard.visualStyle,
     )
 
     private val themeScope: ThemeScope?
@@ -333,6 +335,7 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
     }
 
     override fun onDestroy() {
+        runCatching { spaceHoldVoice.onDestroy() }
         InputFeedbackManager.destroy()
         inputView = null
         recreateInputViewPrefs.forEach {
@@ -641,6 +644,10 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         com.osfans.trime.ime.input.InputUndoRunner(com.osfans.trime.ime.input.AndroidUndoHost(this))
     }
 
+    val spaceHoldVoice: com.osfans.trime.ime.voice.SpaceHoldVoiceController by lazy {
+        com.osfans.trime.ime.voice.SpaceHoldVoiceController(this)
+    }
+
     fun performEditorSendAction() {
         handleReturnKey()
     }
@@ -799,6 +806,9 @@ open class TrimeInputMethodService : LifecycleInputMethodService() {
         keyCode: Int,
         event: KeyEvent,
     ): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_BACK && spaceHoldVoice.onBackPressed()) {
+            return true
+        }
         if (event.action == KeyEvent.ACTION_DOWN && TextSelectionMode.active && TextSelectionMode.handleHardwareDown(this, keyCode)) {
             return true
         }

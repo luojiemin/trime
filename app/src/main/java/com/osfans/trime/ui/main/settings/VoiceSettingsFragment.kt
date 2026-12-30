@@ -19,6 +19,7 @@ import com.osfans.trime.data.voice.SherpaFileBenchmark
 import com.osfans.trime.data.voice.SherpaModelSpec
 import com.osfans.trime.data.voice.VoiceLanguageMode
 import com.osfans.trime.data.voice.VoiceRecognitionSpec
+import com.osfans.trime.data.voice.VoiceTextCleanup
 import com.osfans.trime.ui.common.PaddingPreferenceFragment
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -73,6 +74,19 @@ class VoiceSettingsFragment : PaddingPreferenceFragment() {
                     title = "引擎方案说明"
                     summary = "默认系统识别免下载模型、占用存储小且系统兼容；本地离线识别（sherpa-onnx 流式 bilingual Zipformer int8，约 199.1 MB）适合离线无网与隐私需求。"
                     isSelectable = false
+                },
+            )
+
+            addPreference(
+                ListPreference(ctx).apply {
+                    key = AppPrefs.Voice.AI_FORMAT
+                    isIconSpaceReserved = false
+                    title = "语音结果 AI 整理"
+                    entries = arrayOf("关闭", "轻度整理（默认）")
+                    entryValues = arrayOf(VoiceTextCleanup.OFF, VoiceTextCleanup.LIGHT)
+                    setDefaultValue(AppPrefs.Voice.DEFAULT_AI_FORMAT)
+                    summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+                    dialogMessage = "仅把识别文字交给当前 AI 提供方整理标点与分段，不上传音频；失败、超时或未配置 Key 时直接上屏原始结果。"
                 },
             )
 

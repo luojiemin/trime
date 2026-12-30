@@ -24,11 +24,21 @@ class Keyboard(
     private val theme: Theme,
     private val allowedWidth: Int,
     selfConfig: TextKeyboard? = null,
+    private val cleanEligible: Boolean = true,
 ) {
 
+    private val cleanStyleOn: Boolean =
+        KeyboardVisualPolicy.isClean(AppPrefs.defaultInstance().keyboard.visualStyle.getValue(), cleanEligible)
+    private val heightLevelPref: String =
+        if (cleanEligible) AppPrefs.defaultInstance().keyboard.heightLevel.getValue() else KeyboardVisualPolicy.HEIGHT_STANDARD
+
+    val cleanVisual: Boolean get() = cleanStyleOn
+
     /** 按鍵默認水平間距  */
-    internal val horizontalGap: Int =
-        resolvePositive(selfConfig?.horizontalGap, theme.style.horizontalGap) { context.dp(it) }
+    internal val horizontalGap: Int = run {
+        val base = resolvePositive(selfConfig?.horizontalGap, theme.style.horizontalGap) { context.dp(it) }
+        if (cleanStyleOn) context.dp(KeyboardVisualPolicy.CLEAN_HORIZONTAL_GAP_DP) else base
+    }
 
     /** 默認鍵寬  */
     private val keyWidth: Int = (allowedWidth * theme.style.keyWidth / 100).toInt()
@@ -38,12 +48,16 @@ class Keyboard(
         resolvePositive(selfConfig?.height?.toInt(), theme.style.keyHeight)
 
     /** 默認行距  */
-    internal val verticalGap: Int =
-        resolvePositive(selfConfig?.verticalGap, theme.style.verticalGap) { context.dp(it) }
+    internal val verticalGap: Int = run {
+        val base = resolvePositive(selfConfig?.verticalGap, theme.style.verticalGap) { context.dp(it) }
+        if (cleanStyleOn) context.dp(KeyboardVisualPolicy.CLEAN_VERTICAL_GAP_DP) else base
+    }
 
     /** 默認按鍵圓角半徑  */
-    val roundCorner: Float =
-        resolveNonNegative(selfConfig?.roundCorner, theme.style.roundCorner)
+    val roundCorner: Float = KeyboardVisualPolicy.roundCornerDp(
+        cleanStyleOn,
+        resolveNonNegative(selfConfig?.roundCorner, theme.style.roundCorner),
+    )
 
     /** 默認按鍵邊框寬度  */
     val keyBorder: Int =
@@ -100,7 +114,7 @@ class Keyboard(
     val isLock = selfConfig?.lock ?: false // 切換程序時記憶鍵盤
     val asciiKeyboard: String? = selfConfig?.asciiKeyboard // 英文鍵盤
 
-    val keyboardHeight: Int =
+    private val baseKeyboardHeight: Int =
         resolvePositive(
             selfConfig?.let {
                 pickLandscape(it.keyboardHeight, it.keyboardHeightLand, context.isLandscapeMode())
@@ -111,6 +125,8 @@ class Keyboard(
                 context.isLandscapeMode(),
             ),
         ) { context.dp(it) }
+
+    val keyboardHeight: Int = (baseKeyboardHeight * KeyboardVisualPolicy.heightFactor(heightLevelPref)).toInt()
 
     private val expandKeypressArea: Boolean by AppPrefs.defaultInstance().keyboard.expandKeypressArea
 

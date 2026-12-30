@@ -437,6 +437,7 @@ class InputView(
     ) {
         com.osfans.trime.screenassist.ScreenAssistImePrivacy.updateFromEditor(info.imeOptions, EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING)
         updateEnterKeyLabel(info)
+        runCatching { service.spaceHoldVoice.onInputSessionEnded() }
         broadcaster.onStartInput(info)
         if (!restarting) {
             TextSelectionMode.exit()
@@ -455,6 +456,7 @@ class InputView(
         com.osfans.trime.screenassist.ScreenAssistImePrivacy.clear()
         TextSelectionMode.exit()
         voiceWindow.onInputSessionEnded()
+        runCatching { service.spaceHoldVoice.onInputSessionEnded() }
         runCatching { wenyanAiBar.onInputSessionEnded() }
     }
 
