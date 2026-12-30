@@ -15,6 +15,8 @@ import com.osfans.trime.R
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.voice.AsrModelStatus
 import com.osfans.trime.data.voice.LocalAsrModelStore
+import com.osfans.trime.data.voice.LocalModelBundleStore
+import com.osfans.trime.data.voice.LocalModelKind
 import com.osfans.trime.data.voice.SherpaFileBenchmark
 import com.osfans.trime.data.voice.SherpaModelSpec
 import com.osfans.trime.data.voice.VoiceLanguageMode
@@ -87,6 +89,50 @@ class VoiceSettingsFragment : PaddingPreferenceFragment() {
                     setDefaultValue(AppPrefs.Voice.DEFAULT_AI_FORMAT)
                     summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
                     dialogMessage = "仅把识别文字交给当前 AI 提供方整理标点与分段，不上传音频；失败、超时或未配置 Key 时直接上屏原始结果。"
+                },
+            )
+
+            addPreference(
+                ListPreference(ctx).apply {
+                    key = AppPrefs.Voice.LOCAL_MODEL
+                    isIconSpaceReserved = false
+                    title = "本地离线模型选择（引擎选本地时生效）"
+                    entries = LocalModelKind.entries.map { it.label }.toTypedArray()
+                    entryValues = LocalModelKind.entries.map { it.wire }.toTypedArray()
+                    setDefaultValue(AppPrefs.Voice.DEFAULT_LOCAL_MODEL)
+                    summaryProvider = ListPreference.SimpleSummaryProvider.getInstance()
+                },
+            )
+
+            addPreference(
+                Preference(ctx).apply {
+                    key = "download_selected_local_model"
+                    isIconSpaceReserved = false
+                    title = "下载所选本地模型到应用私有目录"
+                    val selKind = LocalModelKind.fromWire(AppPrefs.defaultInstance().voice.localModel.getValue())
+                    summary = LocalModelBundleStore.statusSummary(selKind, LocalModelBundleStore.inspect(requireContext(), selKind, verifyHash = false))
+                    setOnPreferenceClickListener {
+                        val k = LocalModelKind.fromWire(AppPrefs.defaultInstance().voice.localModel.getValue())
+                        isEnabled = false
+                        summary = "开始下载并逐文件 SHA-256 校验…"
+                        lifecycleScope.launch {
+                            try {
+                                LocalModelBundleStore.downloadOfficial(requireContext(), k) { p, msg ->
+                                    view?.post { summary = "$msg (${(p * 100).toInt()}%)" }
+                                }
+                                view?.post {
+                                    summary = "下载完成：" + LocalModelBundleStore.statusSummary(k, LocalModelBundleStore.inspect(requireContext(), k, verifyHash = true))
+                                    isEnabled = true
+                                }
+                            } catch (e: Exception) {
+                                view?.post {
+                                    summary = "下载失败（已清理临时文件）：${e.message}"
+                                    isEnabled = true
+                                }
+                            }
+                        }
+                        true
+                    }
                 },
             )
 

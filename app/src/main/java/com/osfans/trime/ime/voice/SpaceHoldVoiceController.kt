@@ -21,6 +21,7 @@ import com.osfans.trime.data.obsidian.TodoRuntime
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.voice.HoldAction
 import com.osfans.trime.data.voice.HoldPhase
+import com.osfans.trime.data.voice.LocalModelKind
 import com.osfans.trime.data.voice.SpaceHoldState
 import com.osfans.trime.data.voice.SpaceHoldVoiceLogic
 import com.osfans.trime.data.voice.VoiceLanguageMode
@@ -58,7 +59,8 @@ class SpaceHoldVoiceController(
     private var state: SpaceHoldState = SpaceHoldState()
     private var tokenCounter: Long = 0L
     private var recognizer: SpeechRecognizer? = null
-    private var localEngine: SherpaOnnxVoiceEngine? = null
+    private var localEngine: LocalMultiAsrEngine? = null
+    private var localEngineKind: LocalModelKind? = null
     private var spaceView: KeyView? = null
     private var lastFinalText: String = ""
     private var cleanupJob: Job? = null
@@ -305,11 +307,16 @@ class SpaceHoldVoiceController(
 
     private fun isLocalEngine(): Boolean = prefs.engine.getValue() == AppPrefs.Voice.ENGINE_SHERPA
 
-    private fun ensureLocalEngine(): SherpaOnnxVoiceEngine {
-        localEngine?.let { return it }
-        val e = SherpaOnnxVoiceEngine(
+    private fun ensureLocalEngine(): LocalMultiAsrEngine {
+        val wantKind = LocalModelKind.fromWire(prefs.localModel.getValue())
+        val cached = localEngine
+        if (cached != null && localEngineKind == wantKind) return cached
+        runCatching { cached?.release() }
+        localEngine = null
+        val e = LocalMultiAsrEngine(
             service,
-            object : SherpaOnnxVoiceEngine.Listener {
+            kind = wantKind,
+            object : LocalMultiAsrEngine.Listener {
                 override fun onMicReady() {
                     if (state.phase == HoldPhase.RECORDING) {
                         keyboardStatus("正在本地识别 · 松开空格上屏（离线不上传音频）")
@@ -334,6 +341,7 @@ class SpaceHoldVoiceController(
             },
         )
         localEngine = e
+        localEngineKind = wantKind
         return e
     }
 

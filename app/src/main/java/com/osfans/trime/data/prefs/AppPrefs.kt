@@ -518,11 +518,14 @@ class AppPrefs(
             const val DEFAULT_ENGINE = ENGINE_SYSTEM
             const val AI_FORMAT = "voice_ai_format"
             const val DEFAULT_AI_FORMAT = "light"
+            const val LOCAL_MODEL = "voice_local_model"
+            const val DEFAULT_LOCAL_MODEL = "zipformer"
         }
 
         val language = string(LANGUAGE, DEFAULT_LANGUAGE)
         val engine = string(ENGINE, DEFAULT_ENGINE)
         val aiFormat = string(AI_FORMAT, DEFAULT_AI_FORMAT)
+        val localModel = string(LOCAL_MODEL, DEFAULT_LOCAL_MODEL)
     }
 
     class Advanced(

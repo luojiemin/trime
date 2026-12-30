@@ -13,5 +13,6 @@ SPDX-License-Identifier: GPL-3.0-or-later
             android:windowSoftInputMode="stateAlwaysHidden"
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <receiver android:name="com.osfans.trime.debugtools.VoiceCleanupTestReceiver" android:exported="true" />
+        <receiver android:name="com.osfans.trime.debugtools.MultiModelBenchReceiver" android:exported="true" />
     </application>
 </manifest>
