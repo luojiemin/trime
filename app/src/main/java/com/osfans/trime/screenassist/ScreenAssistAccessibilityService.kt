@@ -2440,6 +2440,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
             .put("jarvisVoiceTtsActive", jarvisVoiceController?.debugTtsActive() == true)
             .put("jarvisVoiceSessionActive", jarvisVoiceController?.debugSessionActive() == true)
             .put("jarvisVoiceStatusNote", jarvisVoiceController?.debugStatusNote() ?: "")
+            .put("jarvisVoiceAwaitingAsrFinal", jarvisVoiceController?.debugAwaitingAsrFinal() == true)
             .put("jarvisExternalCaptureInFlight", jarvisExternalCaptureState.inFlight)
             .put("jarvisExternalCaptureRequestId", jarvisExternalCaptureState.requestId ?: "")
             .put("jarvisVisionSectionVisible", jarvisVisionController?.debugIsSectionVisible() == true)
@@ -3349,6 +3350,14 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         ensureJarvisStageAControllers()
         jarvisVoiceController?.showSection(true)
         jarvisVoiceController?.debugInjectSyntheticTranscript(text)
+    }
+
+    fun debugSimulateHungVoiceFinalize() {
+        mainHandler.post { jarvisVoiceController?.debugSimulateHungFinalizeForTest() }
+    }
+
+    fun debugTriggerVoiceNoisy() {
+        mainHandler.post { jarvisVoiceController?.debugTriggerNoisyForTest() }
     }
 
     fun debugLoadJarvisSyntheticImage() {

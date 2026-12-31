@@ -120,6 +120,14 @@ class VoiceCleanupTestReceiver : BroadcastReceiver() {
                         com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugInjectJarvisVoiceTranscript(intent.getStringExtra("text").orEmpty())
                     }
 
+                    "jarvis_voice_hung_stop" -> android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugSimulateHungVoiceFinalize()
+                    }
+
+                    "jarvis_voice_noisy" -> android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugTriggerVoiceNoisy()
+                    }
+
                     "jarvis_vision_synthetic" -> android.os.Handler(android.os.Looper.getMainLooper()).post {
                         com.osfans.trime.screenassist.ScreenAssistAccessibilityService.instance?.debugLoadJarvisSyntheticImage()
                     }

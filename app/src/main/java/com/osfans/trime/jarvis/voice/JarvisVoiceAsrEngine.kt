@@ -18,14 +18,19 @@ import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import androidx.core.content.ContextCompat
+import com.osfans.trime.BuildConfig
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.data.voice.AsrModelStatus
 import com.osfans.trime.data.voice.LocalModelBundleStore
 import com.osfans.trime.data.voice.LocalModelKind
 import com.osfans.trime.data.voice.VoiceSessionLogic
 import com.osfans.trime.ime.voice.LocalMultiAsrEngine
+import java.io.File
 
-/** Half-duplex ASR bridge reusing system SpeechRecognizer (with candidate fallback) and local sherpa engine. */
+/**
+ * Half-duplex ASR bridge: background-only model hash verification with signature+TTL cache, and reuse of local ASR engine
+ * across consecutive utterances (native models released on cancel/idle/onTrimMemory instead of every round).
+ */
 class JarvisVoiceAsrEngine(context: Context) {
     interface Callback {
         fun onReady(gen: Long)
@@ -39,61 +44,116 @@ class JarvisVoiceAsrEngine(context: Context) {
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val verifyCache = AsrModelVerifyCache()
+
     private var sysRecognizer: SpeechRecognizer? = null
     private var localEngine: LocalMultiAsrEngine? = null
+    private var localEngineKind: LocalModelKind? = null
     private var activeGen: Long = 0L
+    private var activeCallback: Callback? = null
     private var sysCandidates: List<ComponentName> = emptyList()
+
+    @Volatile
+    private var debugSuppressNextFinalOnce = false
+
+    fun debugSuppressNextFinalOnceForTest() {
+        if (BuildConfig.DEBUG) debugSuppressNextFinalOnce = true
+    }
+
+    private val localListener = object : LocalMultiAsrEngine.Listener {
+        override fun onMicReady() {
+            val gen = activeGen
+            val cb = activeCallback ?: return
+            mainHandler.post { if (gen == activeGen) cb.onReady(gen) }
+        }
+
+        override fun onPartial(text: String) {
+            val gen = activeGen
+            val cb = activeCallback ?: return
+            mainHandler.post { if (gen == activeGen) cb.onPartial(gen, text) }
+        }
+
+        override fun onFinal(text: String) {
+            if (BuildConfig.DEBUG && debugSuppressNextFinalOnce) {
+                debugSuppressNextFinalOnce = false
+                return
+            }
+            val gen = activeGen
+            val cb = activeCallback ?: return
+            mainHandler.post { if (gen == activeGen) cb.onFinal(gen, text) }
+        }
+
+        override fun onError(reason: String) {
+            val gen = activeGen
+            val cb = activeCallback ?: return
+            mainHandler.post { if (gen == activeGen) cb.onError(gen, reason) }
+        }
+
+        override fun onModelStateChanged(note: String) = Unit
+    }
 
     fun hasRecordAudioPermission(): Boolean = ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     fun isLocalPreferred(): Boolean = AppPrefs.defaultInstance().voice.engine.getValue() == AppPrefs.Voice.ENGINE_SHERPA
 
     fun startListening(gen: Long, languageTag: String, callback: Callback) {
-        release()
         activeGen = gen
+        activeCallback = callback
+        // Cancel only active capture sessions here; never tear down warm native models on every new utterance.
+        cancelActiveCaptureOnly()
         if (!hasRecordAudioPermission()) {
             callback.onError(gen, "麦克风权限未授予")
             return
         }
         if (isLocalPreferred()) {
-            startLocal(gen, languageTag, callback)
+            releaseSystemRecognizer()
+            startLocalInBackground(gen, callback)
         } else {
+            releaseLocalIfSwitchingAway()
             startSystem(gen, languageTag, callback)
         }
     }
 
-    private fun startLocal(gen: Long, languageTag: String, callback: Callback) {
+    private fun cancelActiveCaptureOnly() {
+        runCatching { sysRecognizer?.cancel() }
+        runCatching { localEngine?.cancel() }
+    }
+
+    private fun startLocalInBackground(gen: Long, callback: Callback) {
         val kind = LocalModelKind.fromWire(AppPrefs.defaultInstance().voice.localModel.getValue())
-        val status = runCatching { LocalModelBundleStore.inspect(appContext, kind, verifyHash = true) }.getOrNull()
-        if (status !is AsrModelStatus.Ready) {
-            callback.onError(gen, "本地识别模型未就绪（可在设置下载或切回系统识别）")
-            return
-        }
-        val engine = LocalMultiAsrEngine(
-            appContext,
-            kind,
-            object : LocalMultiAsrEngine.Listener {
-                override fun onMicReady() {
-                    if (gen == activeGen) mainHandler.post { if (gen == activeGen) callback.onReady(gen) }
+        Thread({
+            val dir = LocalModelBundleStore.modelDir(appContext, kind)
+            val files = dir.listFiles { f -> f.isFile && (f.name.endsWith(".onnx") || f.name == "tokens.txt") }
+                .orEmpty()
+                .sortedBy { it.name }
+            val sig = AsrModelVerifyCache.signatureOf(files.map { it.length() to it.lastModified() })
+            val nowMs = System.currentTimeMillis()
+            val fresh = verifyCache.isVerifiedFresh(kind.wire, sig, nowMs)
+            // Full SHA-256 only runs on background thread and only when cache is stale; never on UI thread.
+            val status = runCatching { LocalModelBundleStore.inspect(appContext, kind, verifyHash = !fresh) }.getOrNull()
+            mainHandler.post {
+                if (gen != activeGen) return@post
+                if (status !is AsrModelStatus.Ready) {
+                    verifyCache.invalidate(kind.wire)
+                    callback.onError(gen, "本地识别模型未就绪（可在设置下载或切回系统识别）")
+                    return@post
                 }
+                verifyCache.markVerified(kind.wire, sig, System.currentTimeMillis())
 
-                override fun onPartial(text: String) {
-                    if (gen == activeGen) mainHandler.post { if (gen == activeGen) callback.onPartial(gen, text) }
+                val existing = localEngine
+                val engine = if (existing != null && localEngineKind == kind) {
+                    existing.cancel()
+                    existing
+                } else {
+                    runCatching { existing?.release() }
+                    val created = LocalMultiAsrEngine(appContext, kind, localListener)
+                    localEngine = created
+                    localEngineKind = kind
+                    created
                 }
-
-                override fun onFinal(text: String) {
-                    if (gen == activeGen) mainHandler.post { if (gen == activeGen) callback.onFinal(gen, text) }
-                }
-
-                override fun onError(reason: String) {
-                    if (gen == activeGen) mainHandler.post { if (gen == activeGen) callback.onError(gen, reason) }
-                }
-
-                override fun onModelStateChanged(note: String) = Unit
-            },
-        )
-        localEngine = engine
-        engine.start()
+                engine.start()
+            }
+        }, "jarvis-asr-model-check-$gen").apply { isDaemon = true }.start()
     }
 
     private fun startSystem(gen: Long, languageTag: String, callback: Callback) {
@@ -110,9 +170,7 @@ class JarvisVoiceAsrEngine(context: Context) {
 
     private fun startSystemCandidate(gen: Long, languageTag: String, index: Int, callback: Callback) {
         if (gen != activeGen) return
-        runCatching { sysRecognizer?.cancel() }
-        runCatching { sysRecognizer?.destroy() }
-        sysRecognizer = null
+        releaseSystemRecognizer()
         val comp = sysCandidates.getOrNull(index)
         val r = try {
             if (comp != null) SpeechRecognizer.createSpeechRecognizer(appContext, comp) else SpeechRecognizer.createSpeechRecognizer(appContext)
@@ -139,7 +197,7 @@ class JarvisVoiceAsrEngine(context: Context) {
                 val permissionDenied = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
                 val next = index + 1
                 if (!permissionDenied && next < sysCandidates.size) {
-                    startSystemCandidate(gen, languageTag, next, callback)
+                    mainHandler.post { startSystemCandidate(gen, languageTag, next, callback) }
                 } else {
                     callback.onError(gen, VoiceSessionLogic.errorReason(error))
                 }
@@ -175,6 +233,22 @@ class JarvisVoiceAsrEngine(context: Context) {
         }
     }
 
+    private fun releaseSystemRecognizer() {
+        sysRecognizer?.let {
+            runCatching { it.cancel() }
+            runCatching { it.stopListening() }
+            runCatching { it.destroy() }
+        }
+        sysRecognizer = null
+    }
+
+    private fun releaseLocalIfSwitchingAway() {
+        runCatching { localEngine?.cancel() }
+        runCatching { localEngine?.release() }
+        localEngine = null
+        localEngineKind = null
+    }
+
     fun stopListening() {
         runCatching { sysRecognizer?.stopListening() }
         runCatching { localEngine?.stop() }
@@ -182,23 +256,14 @@ class JarvisVoiceAsrEngine(context: Context) {
 
     fun cancelListening() {
         activeGen = 0L
-        runCatching { sysRecognizer?.cancel() }
-        runCatching { sysRecognizer?.stopListening() }
-        runCatching { localEngine?.cancel() }
+        activeCallback = null
+        cancelActiveCaptureOnly()
     }
 
     fun release() {
         activeGen = 0L
-        sysRecognizer?.let {
-            runCatching { it.cancel() }
-            runCatching { it.stopListening() }
-            runCatching { it.destroy() }
-        }
-        sysRecognizer = null
-        localEngine?.let {
-            runCatching { it.cancel() }
-            runCatching { it.release() }
-        }
-        localEngine = null
+        activeCallback = null
+        releaseSystemRecognizer()
+        releaseLocalIfSwitchingAway()
     }
 }

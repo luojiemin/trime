@@ -21,7 +21,7 @@ import java.util.Locale
 
 /**
  * Lazy system TTS player restricted to offline voices (isNetworkConnectionRequired == false).
- * Never falls back to network synthesis; releases TTS binder after idle timeout or shutdown.
+ * setLanguage first, setVoice after, and verifies engine.voice identity before speaking.
  */
 class OfflineTtsPlayer(context: Context) {
     interface Callback {
@@ -41,6 +41,9 @@ class OfflineTtsPlayer(context: Context) {
     private var activeCallback: Callback? = null
     private var noisyRegistered = false
 
+    @Volatile
+    var onNoisyAudio: (() -> Unit)? = null
+
     private val idleShutdownRunnable = Runnable {
         if (activeUtteranceId == null) shutdownInternal()
     }
@@ -48,9 +51,19 @@ class OfflineTtsPlayer(context: Context) {
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
-                stopSpeaking()
+                mainHandler.post { handleNoisyAudioOnMain() }
             }
         }
+    }
+
+    private fun handleNoisyAudioOnMain() {
+        mainHandler.removeCallbacks(idleShutdownRunnable)
+        activeUtteranceId = null
+        pendingSpeak = null
+        activeCallback = null
+        runCatching { tts?.stop() }
+        if (tts != null) scheduleIdleShutdown()
+        onNoisyAudio?.invoke()
     }
 
     fun speak(text: String, localeTag: String, speechRate: Float, callback: Callback) {
@@ -64,8 +77,9 @@ class OfflineTtsPlayer(context: Context) {
             return
         }
         mainHandler.removeCallbacks(idleShutdownRunnable)
-        runCatching { tts?.stop() }
         activeUtteranceId = null
+        activeCallback = null
+        runCatching { tts?.stop() }
         activeCallback = callback
 
         val engine = tts
@@ -97,9 +111,7 @@ class OfflineTtsPlayer(context: Context) {
 
     private fun attachUtteranceListener(engine: TextToSpeech) {
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) {
-                mainHandler.post { utteranceId?.let { activeUtteranceId = it } }
-            }
+            override fun onStart(utteranceId: String?) = Unit
 
             override fun onDone(utteranceId: String?) {
                 mainHandler.post { finishUtterance(utteranceId, null) }
@@ -163,8 +175,35 @@ class OfflineTtsPlayer(context: Context) {
             deliverUnavailable("所选语音需要联网，已拒绝播报并保留文字")
             return
         }
-        runCatching { engine.voice = chosenVoice }
-        runCatching { engine.setLanguage(Locale.forLanguageTag(localeTag)) }
+        val targetLocale: Locale = chosenVoice.locale ?: Locale.forLanguageTag(localeTag)
+        if (!OfflineTtsPolicy.isSameBaseLanguage(targetLocale.toLanguageTag(), localeTag)) {
+            deliverUnavailable("离线语音包语言与目标不匹配，已保留文字回答")
+            return
+        }
+        val langAvail = runCatching { engine.isLanguageAvailable(targetLocale) }.getOrDefault(TextToSpeech.LANG_AVAILABLE)
+        if (langAvail < TextToSpeech.LANG_AVAILABLE) {
+            deliverUnavailable("本地语音语言数据不可用（码 $langAvail），已保留文字回答")
+            return
+        }
+
+        // Order matters: setLanguage first (it may reset voice internally), then setVoice(chosenVoice), then verify identity.
+        runCatching { engine.setLanguage(targetLocale) }
+        val setVoiceResult = runCatching { engine.setVoice(chosenVoice) }.getOrDefault(TextToSpeech.ERROR)
+        if (setVoiceResult != TextToSpeech.SUCCESS) {
+            deliverUnavailable("离线语音设置失败（码 $setVoiceResult），已保留文字回答")
+            return
+        }
+        val actualVoice = runCatching { engine.voice }.getOrNull()
+        if (!OfflineTtsPolicy.isSelectedVoiceOfflineAndMatching(
+                chosenVoice.name,
+                actualVoice?.name,
+                actualVoice?.isNetworkConnectionRequired,
+            )
+        ) {
+            deliverUnavailable("语音引擎未采用指定离线语音包，已拒绝播报以防云端合成")
+            return
+        }
+
         runCatching { engine.setSpeechRate(speechRate.coerceIn(0.8f, 1.2f)) }
         val params = Bundle().apply {
             putString(TextToSpeech.Engine.KEY_FEATURE_NETWORK_SYNTHESIS, "false")
@@ -244,4 +283,9 @@ class OfflineTtsPlayer(context: Context) {
     }
 
     fun isEngineInitializedForDebug(): Boolean = tts != null
+
+    /** Debug-build verification entry into the exact noisy-audio handler path used by the broadcast receiver. */
+    fun debugTriggerNoisyHandlerForTest() {
+        mainHandler.post { handleNoisyAudioOnMain() }
+    }
 }

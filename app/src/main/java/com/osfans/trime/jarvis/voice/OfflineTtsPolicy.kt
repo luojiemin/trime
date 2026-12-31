@@ -22,6 +22,12 @@ object OfflineTtsPolicy {
 
     fun isOfflineCandidate(c: VoiceCandidate): Boolean = c.isNetworkConnectionRequired == false
 
+    fun isSameBaseLanguage(localeTagA: String, localeTagB: String): Boolean = localeTagA.lowercase().substringBefore('-').substringBefore('_') ==
+        localeTagB.lowercase().substringBefore('-').substringBefore('_')
+
+    /** Hard pre-speak guard: engine must currently hold the exact offline voice object we chose (setLanguage could override it). */
+    fun isSelectedVoiceOfflineAndMatching(expectedVoiceName: String, actualVoiceName: String?, actualNetworkRequired: Boolean?): Boolean = actualVoiceName != null && actualVoiceName == expectedVoiceName && actualNetworkRequired == false
+
     /** Never returns a network-required voice. Returns null when no offline voice matches target language. */
     fun chooseOfflineVoice(candidates: List<VoiceCandidate>, targetLanguageTag: String): VoiceCandidate? {
         val offline = candidates.filter { isOfflineCandidate(it) }

@@ -63,7 +63,9 @@ class JarvisVoiceDialogController(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val asr = JarvisVoiceAsrEngine(context)
-    private val tts = OfflineTtsPlayer(context)
+    private val tts = OfflineTtsPlayer(context).apply {
+        onNoisyAudio = { dispatch(VoiceDialogStateMachine.Event.NoisyAudioInterrupted) }
+    }
 
     private var state: VoiceDialogStateMachine.State = VoiceDialogStateMachine.State(ttsEnabled = true)
     private var langSetting: String = OfflineTtsPolicy.LANG_AUTO
@@ -84,6 +86,14 @@ class JarvisVoiceDialogController(
     private val silenceRunnable = Runnable {
         if (state.phase == VoiceDialogStateMachine.Phase.LISTENING) {
             dispatch(VoiceDialogStateMachine.Event.SilenceTimeout(state.generation))
+        }
+    }
+
+    private var dispatching = false
+
+    private val asrFinalizeTimeoutRunnable = Runnable {
+        if (!released && state.awaitingAsrFinal) {
+            dispatch(VoiceDialogStateMachine.Event.AsrFinalizeTimeout(state.generation))
         }
     }
 
@@ -210,23 +220,46 @@ class JarvisVoiceDialogController(
 
     private fun dispatch(event: VoiceDialogStateMachine.Event) {
         if (released) return
-        if (event is VoiceDialogStateMachine.Event.AsrFailed) {
-            callbacks.onVoiceDebugEvent("voice_asr_error", event.reason.take(30), 0)
+        if (dispatching) {
+            // Queue reentrant dispatches onto the main handler instead of recursing mid-state-transition.
+            mainHandler.post { if (!released) dispatch(event) }
+            return
         }
-        val tr = VoiceDialogStateMachine.reduce(state, event)
-        state = tr.state
+        dispatching = true
+        try {
+            when (event) {
+                is VoiceDialogStateMachine.Event.AsrFailed ->
+                    callbacks.onVoiceDebugEvent("voice_asr_error", event.reason.take(30), 0)
 
-        mainHandler.removeCallbacks(silenceRunnable)
-        if (state.phase == VoiceDialogStateMachine.Phase.LISTENING) {
-            mainHandler.postDelayed(silenceRunnable, VoiceDialogStateMachine.SILENCE_TIMEOUT_MS)
-        }
-        mainHandler.removeCallbacks(asrIdleReleaseRunnable)
-        if (state.phase == VoiceDialogStateMachine.Phase.IDLE && state.sessionActive) {
-            mainHandler.postDelayed(asrIdleReleaseRunnable, VoiceDialogStateMachine.ASR_IDLE_RELEASE_MS)
-        }
+                is VoiceDialogStateMachine.Event.AsrFinalizeTimeout ->
+                    callbacks.onVoiceDebugEvent("voice_asr_finalize_timeout", "cancel_and_release_mic", 0)
 
-        for (cmd in tr.commands) executeCommand(cmd, tr.state)
-        render()
+                is VoiceDialogStateMachine.Event.NoisyAudioInterrupted ->
+                    callbacks.onVoiceDebugEvent("voice_noisy_stopped", "stop_tts_keep_mic_off", 0)
+
+                else -> Unit
+            }
+            val tr = VoiceDialogStateMachine.reduce(state, event)
+            state = tr.state
+
+            mainHandler.removeCallbacks(silenceRunnable)
+            if (state.phase == VoiceDialogStateMachine.Phase.LISTENING) {
+                mainHandler.postDelayed(silenceRunnable, VoiceDialogStateMachine.SILENCE_TIMEOUT_MS)
+            }
+            mainHandler.removeCallbacks(asrFinalizeTimeoutRunnable)
+            if (state.awaitingAsrFinal) {
+                mainHandler.postDelayed(asrFinalizeTimeoutRunnable, VoiceDialogStateMachine.ASR_FINALIZE_TIMEOUT_MS)
+            }
+            mainHandler.removeCallbacks(asrIdleReleaseRunnable)
+            if (state.phase == VoiceDialogStateMachine.Phase.IDLE && state.sessionActive) {
+                mainHandler.postDelayed(asrIdleReleaseRunnable, VoiceDialogStateMachine.ASR_IDLE_RELEASE_MS)
+            }
+
+            for (cmd in tr.commands) executeCommand(cmd, tr.state)
+            render()
+        } finally {
+            dispatching = false
+        }
     }
 
     private fun executeCommand(cmd: VoiceDialogStateMachine.Command, snapshot: VoiceDialogStateMachine.State) {
@@ -391,6 +424,7 @@ class JarvisVoiceDialogController(
         aiJob = null
         mainHandler.removeCallbacks(silenceRunnable)
         mainHandler.removeCallbacks(asrIdleReleaseRunnable)
+        mainHandler.removeCallbacks(asrFinalizeTimeoutRunnable)
         asr.release()
         tts.stopSpeaking()
         if (state.sessionActive || state.phase != VoiceDialogStateMachine.Phase.IDLE) {
@@ -452,6 +486,20 @@ class JarvisVoiceDialogController(
     fun debugSessionActive(): Boolean = state.sessionActive
 
     fun debugStatusNote(): String = state.statusNote
+
+    fun debugAwaitingAsrFinal(): Boolean = state.awaitingAsrFinal
+
+    fun debugSimulateHungFinalizeForTest() {
+        if (released) return
+        asr.debugSuppressNextFinalOnceForTest()
+        if (state.phase == VoiceDialogStateMachine.Phase.LISTENING) {
+            dispatch(VoiceDialogStateMachine.Event.MicButtonTapped)
+        }
+    }
+
+    fun debugTriggerNoisyForTest() {
+        tts.debugTriggerNoisyHandlerForTest()
+    }
 
     fun debugInjectSyntheticTranscript(text: String) {
         if (released || text.isBlank()) return
