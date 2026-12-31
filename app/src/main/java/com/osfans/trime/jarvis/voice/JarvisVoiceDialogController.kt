@@ -281,7 +281,9 @@ class JarvisVoiceDialogController(
                     snapshot.generation,
                     langTag,
                     object : JarvisVoiceAsrEngine.Callback {
-                        override fun onReady(gen: Long) = Unit
+                        override fun onReady(gen: Long) {
+                            callbacks.onVoiceDebugEvent("voice_mic_ready", "mic_started", 0)
+                        }
 
                         override fun onPartial(gen: Long, text: String) {
                             dispatch(VoiceDialogStateMachine.Event.AsrPartial(text, gen))
