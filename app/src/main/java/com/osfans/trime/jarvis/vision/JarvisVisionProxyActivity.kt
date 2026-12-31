@@ -59,7 +59,6 @@ class JarvisVisionProxyActivity : Activity() {
     private var delivered = false
     private var deliveredSuccess = false
     private var cameraUri: Uri? = null
-    private val grantedPackages = LinkedHashSet<String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -100,13 +99,6 @@ class JarvisVisionProxyActivity : Activity() {
                 failEarly("camera_unavailable")
                 return
             }
-            val permFlags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
-            for (pkg in packageManager.queryIntentActivities(intent, 0).mapNotNull { it.activityInfo?.packageName }) {
-                runCatching {
-                    grantUriPermission(pkg, uri, permFlags)
-                    grantedPackages.add(pkg)
-                }
-            }
             startActivityForResult(intent, RC_VISION)
         } catch (e: ActivityNotFoundException) {
             failEarly("camera_unavailable")
@@ -142,7 +134,7 @@ class JarvisVisionProxyActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != RC_VISION) return
         if (resultCode == RESULT_OK) {
-            val uriStr = if (mode == MODE_CAMERA) (cameraUri?.toString() ?: data?.data?.toString()) else data?.data?.toString()
+            val uriStr = if (mode == MODE_CAMERA) cameraUri?.toString() else data?.data?.toString()
             if (!uriStr.isNullOrBlank()) {
                 deliver(true, uriStr, null)
             } else {
@@ -183,7 +175,6 @@ class JarvisVisionProxyActivity : Activity() {
         val uri = cameraUri ?: return
         val flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION
         runCatching { revokeUriPermission(uri, flags) }
-        grantedPackages.clear()
     }
 
     private fun cleanupTempAndGrants() {

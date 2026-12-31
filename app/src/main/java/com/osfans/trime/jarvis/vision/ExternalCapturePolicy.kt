@@ -14,6 +14,7 @@ object ExternalCapturePolicy {
         val requestId: String? = null,
         val startedAtElapsedMs: Long = 0L,
         val targetMode: String = "",
+        val originHostPackage: String = "",
     )
 
     enum class Action {
@@ -25,8 +26,14 @@ object ExternalCapturePolicy {
 
     data class Result(val state: State, val action: Action, val reason: String)
 
-    fun launch(requestId: String, mode: String, nowElapsedMs: Long): Result = Result(
-        State(inFlight = true, requestId = requestId, startedAtElapsedMs = nowElapsedMs, targetMode = mode),
+    fun launch(requestId: String, mode: String, nowElapsedMs: Long, originHostPackage: String = ""): Result = Result(
+        State(
+            inFlight = true,
+            requestId = requestId,
+            startedAtElapsedMs = nowElapsedMs,
+            targetMode = mode,
+            originHostPackage = originHostPackage,
+        ),
         Action.HIDE_PANEL_KEEP_SESSION,
         "external_launched",
     )
@@ -36,7 +43,7 @@ object ExternalCapturePolicy {
         if (!current.inFlight || returnedRequestId.isBlank() || returnedRequestId != current.requestId) {
             return Result(current, Action.IDLE, "stale_or_unexpected_return_ignored")
         }
-        if (nowElapsedMs - current.startedAtElapsedMs > TIMEOUT_MS) {
+        if (nowElapsedMs - current.startedAtElapsedMs >= TIMEOUT_MS) {
             return Result(State(), Action.CLEANUP_CLOSE_SESSION, "proxy_returned_after_timeout")
         }
         return Result(State(), Action.RESTORE_PANEL_HANDLE_RESULT, "proxy_finished_restore_and_handle")
@@ -62,7 +69,10 @@ object ExternalCapturePolicy {
         if (pkgs.isEmpty()) return Result(current, Action.HIDE_PANEL_KEEP_SESSION, "empty_window_event_ignored")
 
         val allExpected = pkgs.all { p ->
-            p in expectedSystemPackages || p == ownPackageName || p == "com.android.systemui"
+            p in expectedSystemPackages ||
+                p == ownPackageName ||
+                p == "com.android.systemui" ||
+                (current.originHostPackage.isNotBlank() && p == current.originHostPackage)
         }
         return if (allExpected) {
             Result(current, Action.HIDE_PANEL_KEEP_SESSION, "expected_system_target_window")

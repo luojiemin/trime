@@ -12,10 +12,12 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.osfans.trime.BuildConfig
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.ime.ai.provider.AiProviderId
 import com.osfans.trime.ime.ai.provider.ProviderEndpointResolver
@@ -173,10 +175,17 @@ class JarvisVoiceDialogController(
         row2.addView(lc, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         box.addView(row2, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) })
 
+        val surfaceTapListener = View.OnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) onPanelSurfaceTapped()
+            false
+        }
+        box.setOnTouchListener(surfaceTapListener)
+
         val st = TextView(ctx).apply {
             textSize = 11f
             setTextColor(Color.rgb(176, 196, 255))
             maxLines = 2
+            setOnTouchListener(surfaceTapListener)
         }
         statusView = st
         box.addView(st, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(5) })
@@ -186,6 +195,7 @@ class JarvisVoiceDialogController(
             setTextColor(Color.rgb(232, 236, 248))
             maxLines = 3
         }
+        trView.setOnTouchListener(surfaceTapListener)
         transcriptView = trView
         box.addView(trView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(2) })
 
@@ -376,6 +386,7 @@ class JarvisVoiceDialogController(
                     image = null,
                     allowNetwork = true,
                     allowPersist = true,
+                    isStale = { released || state.generation != gen },
                     onPartial = { partial ->
                         callbacks.showAnswerText(partial, true)
                         dispatch(VoiceDialogStateMachine.Event.AiPartial(partial, gen))
@@ -436,6 +447,13 @@ class JarvisVoiceDialogController(
         render()
     }
 
+    fun releaseIdleAsrOnMemoryTrim() {
+        if (!released && state.phase == VoiceDialogStateMachine.Phase.IDLE && !state.micActive) {
+            mainHandler.removeCallbacks(asrIdleReleaseRunnable)
+            asr.release()
+        }
+    }
+
     fun releaseAll() {
         released = true
         releaseSession()
@@ -489,10 +507,17 @@ class JarvisVoiceDialogController(
 
     fun debugStatusNote(): String = state.statusNote
 
+    fun onPanelSurfaceTapped() {
+        if (released) return
+        if (state.phase == VoiceDialogStateMachine.Phase.SPEAKING || state.phase == VoiceDialogStateMachine.Phase.LISTENING) {
+            dispatch(VoiceDialogStateMachine.Event.ScreenTapped)
+        }
+    }
+
     fun debugAwaitingAsrFinal(): Boolean = state.awaitingAsrFinal
 
     fun debugSimulateHungFinalizeForTest() {
-        if (released) return
+        if (!BuildConfig.DEBUG || released) return
         asr.debugSuppressNextFinalOnceForTest()
         if (state.phase == VoiceDialogStateMachine.Phase.LISTENING) {
             dispatch(VoiceDialogStateMachine.Event.MicButtonTapped)
@@ -500,11 +525,12 @@ class JarvisVoiceDialogController(
     }
 
     fun debugTriggerNoisyForTest() {
+        if (!BuildConfig.DEBUG) return
         tts.debugTriggerNoisyHandlerForTest()
     }
 
     fun debugInjectSyntheticTranscript(text: String) {
-        if (released || text.isBlank()) return
+        if (!BuildConfig.DEBUG || released || text.isBlank()) return
         mainHandler.post {
             if (released) return@post
             if (state.phase == VoiceDialogStateMachine.Phase.IDLE) {

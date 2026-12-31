@@ -47,8 +47,7 @@ class JarvisVoiceAsrEngine(context: Context) {
     private val verifyCache = AsrModelVerifyCache()
 
     private var sysRecognizer: SpeechRecognizer? = null
-    private var localEngine: LocalMultiAsrEngine? = null
-    private var localEngineKind: LocalModelKind? = null
+    private val localSlot = ReusableEngineSlot<LocalModelKind, LocalMultiAsrEngine>()
     private var activeGen: Long = 0L
     private var activeCallback: Callback? = null
     private var sysCandidates: List<ComponentName> = emptyList()
@@ -116,7 +115,7 @@ class JarvisVoiceAsrEngine(context: Context) {
 
     private fun cancelActiveCaptureOnly() {
         runCatching { sysRecognizer?.cancel() }
-        runCatching { localEngine?.cancel() }
+        localSlot.current?.let { runCatching { it.cancel() } }
     }
 
     private fun startLocalInBackground(gen: Long, callback: Callback) {
@@ -138,19 +137,14 @@ class JarvisVoiceAsrEngine(context: Context) {
                     callback.onError(gen, "本地识别模型未就绪（可在设置下载或切回系统识别）")
                     return@post
                 }
-                verifyCache.markVerified(kind.wire, sig, System.currentTimeMillis())
+                if (!fresh) verifyCache.markVerified(kind.wire, sig, System.currentTimeMillis())
 
-                val existing = localEngine
-                val engine = if (existing != null && localEngineKind == kind) {
-                    existing.cancel()
-                    existing
-                } else {
-                    runCatching { existing?.release() }
-                    val created = LocalMultiAsrEngine(appContext, kind, localListener)
-                    localEngine = created
-                    localEngineKind = kind
-                    created
-                }
+                val engine = localSlot.obtain(
+                    wantedKind = kind,
+                    resetForReuse = { it.cancel() },
+                    releaseOld = { runCatching { it.release() } },
+                    create = { k -> LocalMultiAsrEngine(appContext, k, localListener) },
+                )
                 engine.start()
             }
         }, "jarvis-asr-model-check-$gen").apply { isDaemon = true }.start()
@@ -243,15 +237,17 @@ class JarvisVoiceAsrEngine(context: Context) {
     }
 
     private fun releaseLocalIfSwitchingAway() {
-        runCatching { localEngine?.cancel() }
-        runCatching { localEngine?.release() }
-        localEngine = null
-        localEngineKind = null
+        localSlot.release {
+            runCatching {
+                it.cancel()
+                it.release()
+            }
+        }
     }
 
     fun stopListening() {
         runCatching { sysRecognizer?.stopListening() }
-        runCatching { localEngine?.stop() }
+        localSlot.current?.let { runCatching { it.stop() } }
     }
 
     fun cancelListening() {

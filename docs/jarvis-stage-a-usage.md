@@ -33,6 +33,10 @@
 - **本地预览 + 显式确认发送**：拍照/选图后只显示本地缩略图、尺寸与「已去EXIF · 未发送」提示（0 AI 请求、0 历史写入）。点击 `OCR / 解释 / 翻译 / 总结` 或「按下方问题提问/追问」才发送给当前所选 Provider 的视觉端点（**不静默跨厂商切换**；视觉模型请求经 `image` 通道，历史 `storeUserText` 只写动作、尺寸与脱敏问题，原图与 base64 永不入历史；后续追问为纯文字轮）。
 - **敏感拦截**：入口开启前和发送前均过 `ScreenSafetyGate`（密码框、`NO_PERSONALIZED_LEARNING`、`FLAG_SECURE`、默认+自定义黑名单、锁屏、无痕标记）；拦截即清除本地图片字节，**0 网络、0 历史入库**。图像与图内文字在系统提示词中声明为不可信参考资料，防止图片 OCR 提示注入。
 
+- **外部采集会话保留补充边界**：除系统相机/PhotoPicker/本进程代理与 SystemUI 外，同时豁免发起时的原宿主包名 `originHostPackage`，避免从相机直接切回原宿主 App 被误判为陌生第三方窗口而丢失结果；调起代理抛异常时立即清理临时文件与回调并恢复面板可见。相机 URI 仅通过 `Intent.clipData` 与读写 URI 权限 flag 由系统按目标授权（不遍历包名手动 `grantUriPermission`），`MODE_CAMERA` 只接受本请求私有 `cameraUri`。
+- **熄屏与点屏中断接线**：服务以 `RECEIVER_NOT_EXPORTED` 监听 `ACTION_SCREEN_OFF`，熄屏即关闭面板并释放语音/视觉/网络会话；`ScreenTapped` 已接到面板背景与语音状态/转写文本的非消费触摸监听，朗读中点面板非按钮区域立即停 TTS 回 IDLE 且不开麦。
+- **迟到轮次与资源回收加固**：语音与视觉 `runTurn` 均传 `generation`/轮次序号绑定的 `isStale`，取消后的迟到流片段与最终结果既不回调上屏也不写历史；同 `kind` 本地 ASR 引擎跨轮复用（哈希仅在缓存非新鲜时后台重算并记录时间戳，不做滑动续期），`onTrimMemory` 在 IDLE 态立即释放 ASR；所有 `debug*` 注入入口均带 `BuildConfig.DEBUG` 守卫。
+
 ## 4. 已知边界与手动验收项
 
 - **真人语音未在自动化中虚构**：自动化仅验证了权限弹窗不自动开麦、真实 `SpeechRecognizer` 开麦与取消释放、显式标注的合成文本走真实 Kimi + 系统 TTS 链路；真人说话识别准确率与方言/噪声表现需主人手动实测。

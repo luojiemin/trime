@@ -100,7 +100,9 @@ object VisionImagePolicy {
         if (scheme != "content") return false
         val auth = authority.orEmpty()
         if (auth.isBlank()) return false
-        if (auth.startsWith(ownPackageName)) return false
+        val own = ownPackageName.trim().lowercase(java.util.Locale.ROOT)
+        val a = auth.trim().lowercase(java.util.Locale.ROOT)
+        if (own.isNotEmpty() && (a == own || a.startsWith("$own."))) return false
         return true
     }
 }

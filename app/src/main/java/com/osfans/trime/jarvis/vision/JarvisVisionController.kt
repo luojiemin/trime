@@ -22,6 +22,7 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.osfans.trime.BuildConfig
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.ime.ai.provider.AiImagePart
 import com.osfans.trime.ime.ai.provider.AiProviderId
@@ -61,6 +62,8 @@ class JarvisVisionController(
 
         fun onExternalCaptureFinished(requestId: String)
 
+        fun onExternalCaptureAborted(requestId: String)
+
         fun checkVisionGate(): ScreenSafetyGate.Decision
 
         fun getQuestionText(): String
@@ -84,6 +87,7 @@ class JarvisVisionController(
     private var aiJob: Job? = null
     private var visionSession: AiChatSession? = null
     private var visionSessionId: String = "jarvis-vision-" + UUID.randomUUID().toString()
+    private var visionTurnSeq: Long = 0L
     private var proxyCallbackRef: ((String, Boolean, String?, String?) -> Unit)? = null
     private var released = false
 
@@ -201,9 +205,12 @@ class JarvisVisionController(
         try {
             JarvisVisionProxyActivity.start(context, mode, reqId)
         } catch (t: Throwable) {
-            if (proxyCallbackRef != null && JarvisVisionProxyActivity.pendingCallback === cb) JarvisVisionProxyActivity.pendingCallback = null
+            if (JarvisVisionProxyActivity.pendingCallback === cb) JarvisVisionProxyActivity.pendingCallback = null
+            proxyCallbackRef = null
+            JarvisVisionProxyActivity.discardTempFile(reqId)
             activeRequestId = null
-            infoView?.text = "无法调起系统相机/选图：${t.javaClass.simpleName}"
+            callbacks.onExternalCaptureAborted(reqId)
+            infoView?.text = "无法调起系统相机/选图（${t.javaClass.simpleName}），已回滚并恢复面板"
         }
     }
 
@@ -305,9 +312,7 @@ class JarvisVisionController(
             return
         }
         val userQ = explicitQuestion ?: callbacks.getQuestionText()
-        val translateLabel = runCatching {
-            com.osfans.trime.ime.ai.session.AiTranslatePolicy.settingLabel(AppPrefs.defaultInstance().kimi.translateTarget.getValue())
-        }.getOrDefault("中文")
+        val translateLabel = VisionPromptPolicy.translateTargetInstruction(AppPrefs.defaultInstance().kimi.translateTarget.getValue())
 
         val imagePart: AiImagePart?
         val modelText: String
@@ -336,29 +341,33 @@ class JarvisVisionController(
             infoView?.text = "未配置 ${providerId.displayName} API Key，图片未发送"
             return
         }
-        val attachedFlag = imagePart != null
+        val turnSeq = ++visionTurnSeq
         val imageByteCount = image?.jpegBytes?.size ?: 0
         aiJob = callbacks.sessionScope().launch {
-            val result = callbacks.runner().runTurn(
-                RunTurnParams(
-                    sessionId = sid,
-                    source = AiSessionSource.SCREEN_IMAGE,
-                    existingSession = visionSession,
-                    userText = modelText,
-                    storeUserText = storeText,
-                    kind = kind,
-                    provider = providerId,
-                    endpoint = RunnerEndpoint(ep.baseUrl, ep.apiKey, ep.model),
-                    baseSystemPrompt = VisionPromptPolicy.SYSTEM_PROMPT,
-                    length = AiAnswerLength.STANDARD,
-                    deepMode = false,
-                    image = imagePart,
-                    allowNetwork = true,
-                    allowPersist = true,
-                    onPartial = { partial -> callbacks.showAnswerText(partial, true) },
-                ),
-            )
-            clearPendingImageAfterTurn(keepNote = true)
+            val result = try {
+                callbacks.runner().runTurn(
+                    RunTurnParams(
+                        sessionId = sid,
+                        source = AiSessionSource.SCREEN_IMAGE,
+                        existingSession = visionSession,
+                        userText = modelText,
+                        storeUserText = storeText,
+                        kind = kind,
+                        provider = providerId,
+                        endpoint = RunnerEndpoint(ep.baseUrl, ep.apiKey, ep.model),
+                        baseSystemPrompt = VisionPromptPolicy.SYSTEM_PROMPT,
+                        length = AiAnswerLength.STANDARD,
+                        deepMode = false,
+                        image = imagePart,
+                        allowNetwork = true,
+                        allowPersist = true,
+                        isStale = { released || visionTurnSeq != turnSeq },
+                        onPartial = { partial -> callbacks.showAnswerText(partial, true) },
+                    ),
+                )
+            } finally {
+                clearPendingImageAfterTurn(keepNote = true)
+            }
             when (result) {
                 is AiSessionResult.Ok -> {
                     visionSession = result.session
@@ -385,6 +394,7 @@ class JarvisVisionController(
     }
 
     fun clearAndCancel(reason: String) {
+        visionTurnSeq++
         fetchJob?.cancel()
         fetchJob = null
         aiJob?.cancel()
@@ -455,7 +465,7 @@ class JarvisVisionController(
 
     /** Debug-only synthetic image carrying fake GPS EXIF APP1 segment, routed through real cache temp file + processor. */
     fun debugLoadSyntheticImageForTest() {
-        if (released) return
+        if (!BuildConfig.DEBUG || released) return
         clearAndCancel("debug_synthetic_load")
         released = false
         val reqId = "synthetic-" + UUID.randomUUID().toString()

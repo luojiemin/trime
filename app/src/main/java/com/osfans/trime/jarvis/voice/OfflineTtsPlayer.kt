@@ -17,6 +17,7 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import androidx.core.content.ContextCompat
+import com.osfans.trime.BuildConfig
 import java.util.Locale
 
 /**
@@ -286,6 +287,7 @@ class OfflineTtsPlayer(context: Context) {
 
     /** Debug-build verification entry into the exact noisy-audio handler path used by the broadcast receiver. */
     fun debugTriggerNoisyHandlerForTest() {
+        if (!BuildConfig.DEBUG) return
         mainHandler.post { handleNoisyAudioOnMain() }
     }
 }

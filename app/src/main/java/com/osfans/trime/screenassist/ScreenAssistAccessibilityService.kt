@@ -40,6 +40,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.updateLayoutParams
 import androidx.preference.PreferenceManager
+import com.osfans.trime.BuildConfig
 import com.osfans.trime.R
 import com.osfans.trime.data.prefs.AppPrefs
 import com.osfans.trime.ime.ai.provider.AiCallResult
@@ -160,6 +161,17 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     private val jarvisExternalTimeoutRunnable = Runnable {
         handleJarvisExternalTimeout()
     }
+
+    private var screenOffReceiverRegistered = false
+    private val screenOffReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            if (intent?.action == android.content.Intent.ACTION_SCREEN_OFF) {
+                mainHandler.post {
+                    if (panelView != null) closePanel(discard = true, reason = "screen_off_cancel") else releaseJarvisStageA()
+                }
+            }
+        }
+    }
     private var lastFetchedWeb: WebPageFetcher.FetchedPage? = null
     private var lastWebFetchErrorCode = ""
     private var lastWebSourceUrl = ""
@@ -269,6 +281,17 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         bubbleCollapsed = p.bubbleCollapsed.getValue()
         bubbleSide = p.bubbleSide.getValue()
         preferenceManagerShared().registerOnSharedPreferenceChangeListener(prefChangeListener)
+        if (!screenOffReceiverRegistered) {
+            runCatching {
+                androidx.core.content.ContextCompat.registerReceiver(
+                    this,
+                    screenOffReceiver,
+                    android.content.IntentFilter(android.content.Intent.ACTION_SCREEN_OFF),
+                    androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+                )
+                screenOffReceiverRegistered = true
+            }
+        }
         if (!bridgeListenerRegistered) {
             FloatingImeState.addListener(imeBridgeListener)
             bridgeListenerRegistered = true
@@ -361,7 +384,18 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE) {
+            jarvisVoiceController?.releaseIdleAsrOnMemoryTrim()
+        }
+    }
+
     override fun onDestroy() {
+        if (screenOffReceiverRegistered) {
+            runCatching { unregisterReceiver(screenOffReceiver) }
+            screenOffReceiverRegistered = false
+        }
         cleanupViewsAndState()
         if (bridgeListenerRegistered) {
             FloatingImeState.removeListener(imeBridgeListener)
@@ -1582,6 +1616,10 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
         chatBox.addView(rv, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) })
         root.addView(chatBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         buildHistoryContainerInto(root)
+        root.setOnTouchListener { _, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) jarvisVoiceController?.onPanelSurfaceTapped()
+            false
+        }
 
         val scroller = ScrollView(this).apply {
             addView(root)
@@ -3256,6 +3294,7 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                                 requestId = requestId,
                                 mode = mode,
                                 nowElapsedMs = SystemClock.elapsedRealtime(),
+                                originHostPackage = cachedPkg,
                             )
                             jarvisExternalCaptureState = res.state
                             mainHandler.removeCallbacks(jarvisExternalTimeoutRunnable)
@@ -3265,6 +3304,21 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
                             )
                             if (res.action == com.osfans.trime.jarvis.vision.ExternalCapturePolicy.Action.HIDE_PANEL_KEEP_SESSION) {
                                 panelView?.visibility = View.GONE
+                            }
+                        }
+                    }
+
+                    override fun onExternalCaptureAborted(requestId: String) {
+                        mainHandler.post {
+                            val res = com.osfans.trime.jarvis.vision.ExternalCapturePolicy.onBackOrCancel(
+                                jarvisExternalCaptureState,
+                                "external_start_exception_rollback",
+                            )
+                            jarvisExternalCaptureState = res.state
+                            mainHandler.removeCallbacks(jarvisExternalTimeoutRunnable)
+                            panelView?.let { pv ->
+                                pv.visibility = View.VISIBLE
+                                updatePanelPositionForKeyboard()
                             }
                         }
                     }
@@ -3347,20 +3401,24 @@ class ScreenAssistAccessibilityService : AccessibilityService() {
     }
 
     fun debugInjectJarvisVoiceTranscript(text: String) {
+        if (!BuildConfig.DEBUG) return
         ensureJarvisStageAControllers()
         jarvisVoiceController?.showSection(true)
         jarvisVoiceController?.debugInjectSyntheticTranscript(text)
     }
 
     fun debugSimulateHungVoiceFinalize() {
+        if (!BuildConfig.DEBUG) return
         mainHandler.post { jarvisVoiceController?.debugSimulateHungFinalizeForTest() }
     }
 
     fun debugTriggerVoiceNoisy() {
+        if (!BuildConfig.DEBUG) return
         mainHandler.post { jarvisVoiceController?.debugTriggerNoisyForTest() }
     }
 
     fun debugLoadJarvisSyntheticImage() {
+        if (!BuildConfig.DEBUG) return
         ensureJarvisStageAControllers()
         jarvisVisionController?.showSection(true)
         jarvisVisionController?.debugLoadSyntheticImageForTest()

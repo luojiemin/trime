@@ -129,8 +129,8 @@ class JarvisStageAP1PrecheckFixTest :
                 asrSrc shouldContain "AsrModelVerifyCache"
                 asrSrc shouldContain "isVerifiedFresh(kind.wire, sig, nowMs)"
                 asrSrc shouldContain "verifyHash = !fresh"
-                asrSrc shouldContain "if (existing != null && localEngineKind == kind)"
-                asrSrc shouldContain "existing.cancel()"
+                asrSrc shouldContain "localSlot.obtain("
+                asrSrc shouldContain "resetForReuse = { it.cancel() }"
                 asrSrc shouldContain "isDaemon = true"
                 asrSrc shouldContain "if (gen != activeGen) return@post"
 
