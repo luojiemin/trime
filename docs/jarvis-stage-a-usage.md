@@ -28,6 +28,7 @@
 
 - **零新增权限**：不声明 `CAMERA`、不声明 `READ_MEDIA_IMAGES`/`READ_EXTERNAL_STORAGE`/`ACCESS_MEDIA_LOCATION`，不写入公共相册/DCIM。
 - **相机临时路径**：系统相机照片只写私有 `cache/jarvis_camera_tmp/` 的 scoped `FileProvider` URI（临时授予相机应用写权限，用完撤销并删除文件）。
+- **外部相机/选图会话保留策略（`ExternalCapturePolicy`）**：显式记录 `inFlight`、`requestId` 与启动单调时钟起点，超时上限 **120 秒**。跳转期间只保留系统相机/PhotoPicker/文档选择器/本进程代理与 SystemUI 窗口对应的会话并临时隐藏面板；返回时只接受**匹配 `requestId`** 的结果并恢复面板（旧请求迟到结果一律丢弃并清理其临时文件）；用户按 Back/取消、120 秒超时或切到任何非预期第三方应用窗口，都会立即清理 pendingRequest、删除临时文件并安全关闭会话面板，不残留隐藏会话。
 - **读取安全**：仅允许系统返回的 `content` URI（相册路径拒绝本包自指 URI，防自窃密）；输入上限 **10MB**（流读取超限即停）、像素上限 **50MP**、只接受 JPEG/PNG/WebP/HEIC 魔数；解码后处理旋转（EXIF 1–8 方向角）→ 最长边缩放到 **≤1280px** → JPEG 质量 85/72/58 阶梯压缩 ≤1.5MB → `stripJpegExifSegments` 再剥一次元数据 → 原始字节 `fill(0)`、临时文件 `finally` 删除、预览图用后从内存释放。
 - **本地预览 + 显式确认发送**：拍照/选图后只显示本地缩略图、尺寸与「已去EXIF · 未发送」提示（0 AI 请求、0 历史写入）。点击 `OCR / 解释 / 翻译 / 总结` 或「按下方问题提问/追问」才发送给当前所选 Provider 的视觉端点（**不静默跨厂商切换**；视觉模型请求经 `image` 通道，历史 `storeUserText` 只写动作、尺寸与脱敏问题，原图与 base64 永不入历史；后续追问为纯文字轮）。
 - **敏感拦截**：入口开启前和发送前均过 `ScreenSafetyGate`（密码框、`NO_PERSONALIZED_LEARNING`、`FLAG_SECURE`、默认+自定义黑名单、锁屏、无痕标记）；拦截即清除本地图片字节，**0 网络、0 历史入库**。图像与图内文字在系统提示词中声明为不可信参考资料，防止图片 OCR 提示注入。
